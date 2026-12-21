@@ -1542,6 +1542,66 @@ def test_dropout_results_drop_cut_to_black_events(tmp_path):
     assert dropped['dropout_events'] == 0 and dropped['cut_to_black_suppressed'] == 1
 
 
+def _write_report(path, video=(), audio=()):
+    """A gzipped QCTools-shaped report. video: (time, ymax, yhigh, ylow) per
+    frame; audio: (time, {channel: (rms, max_diff, rms_diff, zcr)}) per frame."""
+    import gzip
+    with gzip.open(path, 'wt', encoding='utf-8') as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<ffprobe>\n<frames>\n')
+        for t, ymax, yhigh, ylow in video:
+            f.write(f'<frame media_type="video" pkt_pts_time="{t:.6f}">\n'
+                    f'<tag key="lavfi.signalstats.YMAX" value="{ymax}"/>\n'
+                    f'<tag key="lavfi.signalstats.YHIGH" value="{yhigh}"/>\n'
+                    f'<tag key="lavfi.signalstats.YLOW" value="{ylow}"/>\n</frame>\n')
+        for t, chans in audio:
+            f.write(f'<frame media_type="audio" pkt_pts_time="{t:.6f}">\n')
+            for ch, (rms, mdiff, rdiff, zcr) in chans.items():
+                p_ = f'lavfi.astats.{ch}.'
+                f.write(f'<tag key="{p_}RMS_level" value="{rms}"/>\n'
+                        f'<tag key="{p_}Max_difference" value="{mdiff}"/>\n'
+                        f'<tag key="{p_}RMS_difference" value="{rdiff}"/>\n'
+                        f'<tag key="{p_}Zero_crossings_rate" value="{zcr}"/>\n')
+            f.write('</frame>\n')
+        f.write('</frames>\n</ffprobe>\n')
+
+
+def test_read_black_series_reads_only_video_frames(tmp_path):
+    report = str(tmp_path / "r.qctools.xml.gz")
+    _write_report(report,
+                  video=[(0.0, 900, 500, 200), (0.033, 130, 90, 80)],
+                  audio=[(0.0, {1: (-20.0, 1, 1, 0.1)})])
+    assert qp._read_black_series(report, 'pkt_pts_time') == ([0.0, 0.033], [False, True])
+
+
+def test_read_black_series_unreadable_report_is_empty(tmp_path):
+    assert qp._read_black_series(str(tmp_path / "missing.xml.gz"), 'pkt_pts_time') == ([], [])
+
+
+def test_audio_only_sidecar_takes_the_picture_from_the_qctools_report(tmp_path):
+    """Multi-stream inputs analyse audio from the audio stats sidecar, which has
+    no video frames. Given the QCTools report, a programme that cuts to black is
+    suppressed there as it would be on a single-stream file; without it, kept."""
+    sidecar = str(tmp_path / "VID.audio_stats.xml.gz")
+    programme = (-27.0, 1000.0, 100.0, 0.10)
+    silence = (-69.0, 1.0, 0.1, 0.10)
+    _write_report(sidecar, audio=[(round(i * 0.1, 3), {1: programme if i < 100 else silence})
+                                  for i in range(140)])
+    report = str(tmp_path / "VID.qctools.xml.gz")
+    _write_report(report, video=[(round(i / 30, 4),) + ((130, 90, 80) if i / 30 >= 10.0 else (900, 500, 200))
+                                 for i in range(420)])
+
+    def dropout(video_report):
+        out = tmp_path / ("with" if video_report else "without")
+        out.mkdir()
+        return qp.analyzeAudio(sidecar, 'pkt_pts_time', str(out), detect_dropout=True,
+                               video_report=video_report, video_report_pkt='pkt_pts_time')[3]
+
+    kept = dropout(None)
+    assert kept['dropout_events'] == 1 and kept['cut_to_black_suppressed'] == 0
+    dropped = dropout(report)
+    assert dropped['dropout_events'] == 0 and dropped['cut_to_black_suppressed'] == 1
+
+
 # ---------------------------------------------------------------------------
 # Section 4d — _evaluation_bars_span (what the color-bars evaluation measures)
 # ---------------------------------------------------------------------------
