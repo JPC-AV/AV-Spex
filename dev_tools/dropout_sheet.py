@@ -110,6 +110,14 @@ BAND_NAMES = ("low", "mid", "high")
 CROP_W, CROP_H, CROP_SCALE = 160, 48, 2
 THUMB_SCALE = 0.5
 
+# How the images sit in the sheet. Each image is scaled (aspect kept) to SHEET_IMAGE_HEIGHT_PX,
+# which with SHEET_ROW_HEIGHT_PT fills Excel's tallest row (409 pt; 545 px * 0.75 = 409 pt).
+# SHEET_IMAGE_COL_WIDTH is in Excel character units: 209 holds a 1449 px image (992x373 native).
+SHEET_IMAGE_HEIGHT_PX = 545
+SHEET_ROW_HEIGHT_PT = 409           # Excel's maximum row height
+SHEET_IMAGE_COL_WIDTH = 209
+SHEET_ZOOM = 125                    # percent, the "labels" sheet's zoom when opened
+
 
 # --- loading -------------------------------------------------------------------------------
 
@@ -405,7 +413,8 @@ def write_workbook(path, rows, image_dir):
     ws.freeze_panes = "E2"
     col = {name: i + 1 for i, name in enumerate(COLUMNS)}
     letter = {name: ws.cell(row=1, column=i).column_letter for name, i in col.items()}
-    ws.column_dimensions[letter["image"]].width = 75
+    ws.sheet_view.zoomScale = SHEET_ZOOM
+    ws.column_dimensions[letter["image"]].width = SHEET_IMAGE_COL_WIDTH
     for name in ("blind_id", "video_id", "timecode"):
         ws.column_dimensions[letter[name]].width = 15
     ws.column_dimensions[letter["notes"]].width = 40
@@ -424,10 +433,9 @@ def write_workbook(path, rows, image_dir):
         link.hyperlink = str(image_dir / row["image_file"])
         link.font = Font(color="0563C1", underline="single")
         img = XLImage(str(image_dir / row["image_file"]))
-        scale = 520 / img.width
-        img.width, img.height = int(img.width * scale), int(img.height * scale)
+        img.width, img.height = round(img.width * SHEET_IMAGE_HEIGHT_PX / img.height), SHEET_IMAGE_HEIGHT_PX
         ws.add_image(img, f"{letter['image']}{r}")
-        ws.row_dimensions[r].height = img.height * 0.75 + 4
+        ws.row_dimensions[r].height = SHEET_ROW_HEIGHT_PT
         for c in ws[r]:
             c.alignment = Alignment(vertical="top", wrap_text=True)
 
