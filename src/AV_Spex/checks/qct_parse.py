@@ -32,7 +32,9 @@ from AV_Spex.utils import ffprobe_probe
 from AV_Spex.utils.config_setup import ChecksConfig, SpexConfig
 from AV_Spex.utils.config_manager import ConfigManager
 from AV_Spex.checks.tone_leak_check import analyzeToneLeak
-from AV_Spex.checks.audio_stream_stats import audio_stats_path, generate_audio_stats_sidecar
+from AV_Spex.checks.audio_stream_stats import (
+    audio_stats_path, generate_audio_stats_sidecar, sidecar_is_current,
+)
 
 config_mgr = ConfigManager()
 
@@ -4922,12 +4924,17 @@ def run_qctparse(video_path, qctools_output_path, report_directory, check_cancel
                 "Audio analysis will run on per-stream stats generated from the file instead.\n"
             )
             audio_stats_obj = audio_stats_path(parentDir, baseName)
-            if os.path.isfile(audio_stats_obj):
+            if os.path.isfile(audio_stats_obj) and sidecar_is_current(audio_stats_obj):
                 logger.info(
                     f"Found existing audio stats sidecar {os.path.basename(audio_stats_obj)} — "
                     "reusing it (delete the file to force regeneration)\n"
                 )
             else:
+                if os.path.isfile(audio_stats_obj):
+                    logger.info(
+                        f"Existing audio stats sidecar {os.path.basename(audio_stats_obj)} was "
+                        "written by an older version of AV Spex — regenerating it\n"
+                    )
                 audio_stats_obj = generate_audio_stats_sidecar(
                     video_path, parentDir, baseName, check_cancelled=check_cancelled
                 )

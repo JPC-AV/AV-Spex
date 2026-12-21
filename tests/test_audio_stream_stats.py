@@ -8,6 +8,8 @@ Covers:
 * probe_audio_streams — ffprobe output parsing (mocked subprocess)
 * generate_audio_stats_sidecar — success, failure, cancellation, temp cleanup
   (mocked ffprobe process)
+* AUDIO_FILTER / sidecar_is_current — float samples before astats, and the
+  version marker that keeps a stale (integer-sample) sidecar from being reused
 * _detect_audio_pkt — timestamp attribute detection on sidecar files
 * analyzeAudio contract — a sidecar-shaped fixture parses into per-channel results
 """
@@ -26,6 +28,7 @@ from AV_Spex.checks.audio_stream_stats import (
     build_lavfi_graph,
     generate_audio_stats_sidecar,
     probe_audio_streams,
+    sidecar_is_current,
     _filter_line,
 )
 from AV_Spex.checks.qct_parse import analyzeAudio, _detect_audio_pkt
@@ -198,6 +201,45 @@ def test_generate_success_writes_flattened_gzip(tmp_path):
     assert f'value="{SILENCE_FLOOR_DB:.6f}"' in content
 
 
+# ---- float samples + sidecar version -------------------------------------
+
+def test_audio_filter_converts_to_float_before_astats():
+    """On integer samples astats reports Crest_factor ~2^31 too large, which
+    made the LTC fingerprint reject every frame (Media Burn 01108 / 02843,
+    2026-12). The float conversion must come before astats, and astats must
+    still come before aphasemeter/ebur128."""
+    assert AUDIO_FILTER.startswith("aformat=sample_fmts=dbl,astats=")
+
+
+def test_generated_sidecar_is_current(tmp_path):
+    out = _patched_generate(tmp_path, _FakeProc(FFPROBE_XML_LINES))
+    assert sidecar_is_current(out)
+    # the marker must not disturb the readers
+    assert _detect_audio_pkt(out) == 'pkt_dts_time'
+
+
+def test_unmarked_sidecar_is_stale(tmp_path):
+    """A sidecar from before the float fix carries no marker and must be
+    regenerated, not reused."""
+    p = str(tmp_path / "old.audio_stats.xml.gz")
+    _write_sidecar(p, 'pkt_dts_time="0.000000"')
+    assert not sidecar_is_current(p)
+
+
+def test_older_version_marker_is_stale(tmp_path):
+    p = str(tmp_path / "v1.audio_stats.xml.gz")
+    with gzip.open(p, 'wt', encoding='utf-8') as f:
+        f.write('<?xml version="1.0"?>\n<!-- avspex-audio-stats v1 -->\n<ffprobe>\n')
+    assert not sidecar_is_current(p)
+
+
+def test_missing_or_unreadable_sidecar_is_not_current(tmp_path):
+    assert not sidecar_is_current(str(tmp_path / "missing.xml.gz"))
+    bad = tmp_path / "bad.xml.gz"
+    bad.write_bytes(b"not gzip")
+    assert not sidecar_is_current(str(bad))
+
+
 def test_generate_ffprobe_failure_returns_none_and_cleans_up(tmp_path):
     proc = _FakeProc(FFPROBE_XML_LINES, returncode=1, stderr_text="boom")
     assert _patched_generate(tmp_path, proc) is None
@@ -261,7 +303,9 @@ def test_analyze_audio_reads_generated_sidecar_shape(tmp_path):
     report_dir.mkdir()
 
     with gzip.open(sidecar, 'wt', encoding='utf-8') as f:
-        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<ffprobe>\n<frames>\n')
+        # The header the generator writes, version marker included.
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
+                f'{ass._VERSION_MARKER}\n<ffprobe>\n<frames>\n')
         for n in range(20):
             t = n * 0.1
             f.write(f'<frame media_type="audio" pkt_dts_time="{t:.6f}">\n')
