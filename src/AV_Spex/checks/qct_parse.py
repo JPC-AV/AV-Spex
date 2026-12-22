@@ -32,7 +32,9 @@ from AV_Spex.utils import ffprobe_probe
 from AV_Spex.utils.config_setup import ChecksConfig, SpexConfig
 from AV_Spex.utils.config_manager import ConfigManager
 from AV_Spex.checks.tone_leak_check import analyzeToneLeak
-from AV_Spex.checks.audio_stream_stats import audio_stats_path, generate_audio_stats_sidecar
+from AV_Spex.checks.audio_stream_stats import (
+    audio_stats_path, generate_audio_stats_sidecar, sidecar_is_current,
+)
 
 config_mgr = ConfigManager()
 
@@ -2017,7 +2019,8 @@ def _write_chroma_phase_results(report_directory, results):
         )
 
 
-def analyzeAudio(startObj, pkt, report_directory, detect_clipping=False, detect_imbalance=False, detect_timecode=False, detect_dropout=False, detect_identical=False, signals=None, total_duration=None, fps=None, tc_start_frames=0, tc_drop_frame=False, bars_regions=None, video_path=None, audio_stream_indexes=None, check_cancelled=None, bit_depth_10=True):
+def analyzeAudio(startObj, pkt, report_directory, detect_clipping=False, detect_imbalance=False, detect_timecode=False, detect_dropout=False, detect_identical=False, signals=None, total_duration=None, fps=None, tc_start_frames=0, tc_drop_frame=False, bars_regions=None, video_path=None, audio_stream_indexes=None, check_cancelled=None, bit_depth_10=True,
+                 video_report=None, video_report_pkt=None):
     """
     Analyzes audio frames in a QCTools report in a single pass. Optionally detects
     audio clipping (Peak_level >= threshold), channel imbalance (comparing
@@ -2051,6 +2054,12 @@ def analyzeAudio(startObj, pkt, report_directory, detect_clipping=False, detect_
             a single stream carries every channel.
         check_cancelled (callable or None): Returns True when processing has been
             cancelled; polled during the identical-channel confirmation decode.
+        video_report (str or None): QCTools report to read video frames from when
+            startObj has none (the per-stream audio stats sidecar carries audio
+            only). Audio dropout's cut-to-black check needs to know when the
+            picture is black; without it that check suppresses nothing.
+        video_report_pkt (str or None): Timestamp attribute of video_report's
+            frames; defaults to pkt.
 
     Returns:
         tuple: (clipping_results, imbalance_results, timecode_results, dropout_results,
@@ -2103,20 +2112,7 @@ def analyzeAudio(startObj, pkt, report_directory, detect_clipping=False, detect_
     try:
         for event, elem in parser_iter:
             if detect_dropout and elem.attrib.get('media_type') == "video":
-                luma = {}
-                for t in elem:
-                    key = t.attrib.get('key', '')
-                    if key in ('lavfi.signalstats.YMAX', 'lavfi.signalstats.YHIGH', 'lavfi.signalstats.YLOW'):
-                        try:
-                            luma[key.rsplit('.', 1)[1]] = float(t.attrib['value'])
-                        except (ValueError, KeyError):
-                            pass
-                try:
-                    dropout_black_series[0].append(float(elem.attrib.get(pkt, "")))
-                    dropout_black_series[1].append(_frame_is_black(
-                        luma.get('YMAX'), luma.get('YHIGH'), luma.get('YLOW'), bit_depth_10))
-                except ValueError:
-                    pass
+                _append_black_frame(dropout_black_series, elem, pkt, bit_depth_10)
             if elem.attrib.get('media_type') == "audio":
                 total_audio_frames += 1
                 frame_pkt_dts_time = elem.attrib.get(pkt, "0")
@@ -2348,6 +2344,11 @@ def analyzeAudio(startObj, pkt, report_directory, detect_clipping=False, detect_
     # Run dropout detection
     dropout_results = None
     if detect_dropout:
+        # The audio stats sidecar has no video frames, so take the picture from
+        # the QCTools report. Read only when there is a candidate to check.
+        if dropout_candidates and not dropout_black_series[0] and video_report:
+            dropout_black_series = _read_black_series(
+                video_report, video_report_pkt or pkt, bit_depth_10)
         dropout_results = _detect_and_write_dropout_results(
             dropout_candidates, report_directory, total_audio_frames,
             fps=fps, tc_start_frames=tc_start_frames, tc_drop_frame=tc_drop_frame,
@@ -4053,6 +4054,48 @@ def _frame_is_black(ymax, yhigh, ylow, bit_depth_10=True):
             and ylow < BLACK_FRAME_YLOW_10BIT * scale)
 
 
+def _append_black_frame(series, elem, pkt, bit_depth_10=True):
+    """Append one video frame element's time and is-black flag to a
+    (times, flags) series. Frames without a parsable time are skipped."""
+    luma = {}
+    for t in elem:
+        key = t.attrib.get('key', '')
+        if key in ('lavfi.signalstats.YMAX', 'lavfi.signalstats.YHIGH', 'lavfi.signalstats.YLOW'):
+            try:
+                luma[key.rsplit('.', 1)[1]] = float(t.attrib['value'])
+            except (ValueError, KeyError):
+                pass
+    try:
+        time = float(elem.attrib.get(pkt, ""))
+    except ValueError:
+        return
+    series[0].append(time)
+    series[1].append(_frame_is_black(
+        luma.get('YMAX'), luma.get('YHIGH'), luma.get('YLOW'), bit_depth_10))
+
+
+def _read_black_series(report_path, pkt, bit_depth_10=True):
+    """(times, is-black flags) for every video frame of a QCTools report, for
+    the cut-to-black check when the audio was analyzed from a file without
+    video (the multi-stream audio stats sidecar). An unreadable report gives
+    an empty series, which suppresses nothing."""
+    series = ([], [])
+    etree = load_etree()
+    parser_iter = safe_gzip_iterparse(report_path, etree) if etree else None
+    if parser_iter is None:
+        logger.warning(f"Could not read video frames from {report_path} for the cut-to-black check\n")
+        return series
+    try:
+        for _event, elem in parser_iter:
+            if elem.attrib.get('media_type') == "video":
+                _append_black_frame(series, elem, pkt, bit_depth_10)
+            elem.clear()
+    except Exception as e:
+        logger.warning(f"Reading video frames for the cut-to-black check failed: {e}\n")
+        return ([], [])
+    return series
+
+
 def _series_between(series, lo, hi):
     """Values of a (times, values) pair of parallel lists with lo < time <= hi."""
     if not series:
@@ -4922,12 +4965,17 @@ def run_qctparse(video_path, qctools_output_path, report_directory, check_cancel
                 "Audio analysis will run on per-stream stats generated from the file instead.\n"
             )
             audio_stats_obj = audio_stats_path(parentDir, baseName)
-            if os.path.isfile(audio_stats_obj):
+            if os.path.isfile(audio_stats_obj) and sidecar_is_current(audio_stats_obj):
                 logger.info(
                     f"Found existing audio stats sidecar {os.path.basename(audio_stats_obj)} — "
                     "reusing it (delete the file to force regeneration)\n"
                 )
             else:
+                if os.path.isfile(audio_stats_obj):
+                    logger.info(
+                        f"Existing audio stats sidecar {os.path.basename(audio_stats_obj)} was "
+                        "written by an older version of AV Spex — regenerating it\n"
+                    )
                 audio_stats_obj = generate_audio_stats_sidecar(
                     video_path, parentDir, baseName, check_cancelled=check_cancelled
                 )
@@ -4959,7 +5007,8 @@ def run_qctparse(video_path, qctools_output_path, report_directory, check_cancel
             tc_start_frames=tc_start_frames, tc_drop_frame=tc_drop_frame,
             bars_regions=dropout_bars_regions,
             video_path=video_path, audio_stream_indexes=audio_stream_indexes,
-            check_cancelled=check_cancelled, bit_depth_10=bit_depth_10
+            check_cancelled=check_cancelled, bit_depth_10=bit_depth_10,
+            video_report=startObj if audio_stats_obj else None, video_report_pkt=pkt,
         )
         if clipping_results is None:
             logger.warning("Audio clipping detection could not be performed\n")
