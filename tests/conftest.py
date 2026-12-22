@@ -78,6 +78,16 @@ def qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def batch_reports_in_tmp(monkeypatch, tmp_path_factory):
+    """Keep batch reports written by tests out of the real log directory."""
+    from AV_Spex.utils import batch_report
+    monkeypatch.setattr(
+        batch_report, "get_log_directory",
+        lambda: str(tmp_path_factory.mktemp("batch_reports")),
+    )
+
+
 @pytest.fixture
 def silent_dialogs(monkeypatch):
     """Stop QMessageBox popups from blocking, and record what was raised.
