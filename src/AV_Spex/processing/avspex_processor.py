@@ -8,20 +8,16 @@ import os
 os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 import time
 from art import art, text2art
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 
 from AV_Spex.processing.processing_mgmt import ProcessingManager
 from AV_Spex.utils import dir_setup
+from AV_Spex.utils.batch_report import (
+    DirectoryOutcome, collect_errors, write_batch_report, FAILED, CANCELLED, COMPLETED, NOT_STARTED
+)
 from AV_Spex.utils.log_setup import logger, start_file_log, stop_file_log, format_elapsed
 from AV_Spex.utils.config_setup import ChecksConfig, SpexConfig
 from AV_Spex.utils.config_manager import ConfigManager
-
-@dataclass
-class FailedDirectory:
-    """A source directory the batch could not finish, and why."""
-    source_directory: str
-    reason: str
-
 
 def display_processing_banner(video_id=None):
     """
@@ -76,7 +72,8 @@ class AVSpexProcessor:
 
         # Outcome of the current/most recent process_directories() call
         self.total_directories = 0
-        self.failed_directories = []
+        self.outcomes = []             # one DirectoryOutcome per directory reached
+        self.batch_report_path = None
 
         self.config_mgr = ConfigManager()
         # logger.debug("==== PROCESSOR INITIALIZATION DEBUGGING ====")
@@ -106,6 +103,15 @@ class AVSpexProcessor:
             self._cancel_emitted = True
         return self._cancelled
 
+    @property
+    def failed_directories(self):
+        return [o for o in self.outcomes if o.status == FAILED]
+
+    @property
+    def completed_with_errors(self):
+        """Directories that ran to the end but logged errors on the way."""
+        return [o for o in self.outcomes if o.status == COMPLETED and o.errors]
+
     def failure_summary(self):
         """One line on how many directories failed, or None if none did."""
         failed = len(self.failed_directories)
@@ -113,6 +119,23 @@ class AVSpexProcessor:
             return None
         completed = self.total_directories - failed
         return f"{completed} of {self.total_directories} completed, {failed} failed"
+
+    def _report_batch(self, source_directories, start_time):
+        """Log what failed, and write the batch report if there is a use for one."""
+        if self.failed_directories:
+            if not self._cancelled:
+                logger.error(f"Batch finished with errors: {self.failure_summary()}\n")
+            self._log_failed_directories()
+
+        # A lone directory has its own report, unless it failed before getting one
+        if self.total_directories > 1 or self.failed_directories:
+            not_started = [
+                DirectoryOutcome(os.path.normpath(d), NOT_STARTED)
+                for d in source_directories[len(self.outcomes):]
+            ]
+            self.batch_report_path = write_batch_report(
+                self.outcomes + not_started, time.time() - start_time
+            )
 
     def _log_failed_directories(self):
         logger.error("The following could not be processed:")
@@ -129,7 +152,8 @@ class AVSpexProcessor:
             str: Formatted overall processing time, or False if cancelled
         """
         self.total_directories = len(source_directories)
-        self.failed_directories = []
+        self.outcomes = []
+        self.batch_report_path = None
 
         if self.check_cancelled():
             return False
@@ -139,45 +163,46 @@ class AVSpexProcessor:
 
         for idx, source_directory in enumerate(source_directories, 1):
             if self.check_cancelled():
+                self._report_batch(source_directories, overall_start_time)
                 return False
 
             if self.signals:
                 self.signals.file_started.emit(source_directory, idx, total_dirs)
             
-            source_directory = os.path.normpath(source_directory)
-            failure_reason = None
+            outcome = DirectoryOutcome(os.path.normpath(source_directory))
+            start_time = time.monotonic()
             try:
-                # False without a cancellation means the directory was rejected
-                if self.process_single_directory(source_directory) is False:
-                    failure_reason = (
-                        "could not be prepared for processing (no single input "
-                        "video file, or an invalid filename; see the log above)"
-                    )
+                with collect_errors(outcome):
+                    # False without a cancellation means the directory was rejected
+                    if self.process_single_directory(outcome.source_directory) is False:
+                        outcome.status = FAILED
+                        outcome.reason = (
+                            "could not be prepared for processing (no single input "
+                            "video file, or an invalid filename; see the console output for details)"
+                        )
             except Exception as e:
                 # An unexpected error in one file must not end the whole batch
                 # (process_single_directory has already logged the traceback)
-                failure_reason = f"{type(e).__name__}: {e}"
+                outcome.status = FAILED
+                outcome.reason = f"{type(e).__name__}: {e}"
+            outcome.elapsed_seconds = time.monotonic() - start_time
+            self.outcomes.append(outcome)
 
-            # Checked before recording: a cancelled directory has not failed
             if self.check_cancelled():
-                if self.failed_directories:
-                    self._log_failed_directories()
+                # A cancelled directory has not failed, even if killing a tool raised
+                outcome.status = CANCELLED
+                outcome.reason = ""
+                self._report_batch(source_directories, overall_start_time)
                 return False
 
-            if failure_reason:
-                self.failed_directories.append(
-                    FailedDirectory(source_directory, failure_reason)
-                )
+            if outcome.status == FAILED:
                 if self.signals:
                     self.signals.step_failed.emit("All Processing")
                 if idx < total_dirs:
                     logger.warning("Continuing with the next directory.\n")
 
         overall_end_time = time.time()
-
-        if self.failed_directories:
-            logger.error(f"Batch finished with errors: {self.failure_summary()}\n")
-            self._log_failed_directories()
+        self._report_batch(source_directories, overall_start_time)
 
         formatted_time = log_overall_time(
             overall_start_time, overall_end_time,

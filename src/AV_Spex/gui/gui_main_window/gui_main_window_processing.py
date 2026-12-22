@@ -1,5 +1,5 @@
-import os
-
+from PyQt6.QtCore import QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QMessageBox
 from AV_Spex.gui.gui_processing_window import ProcessingWindow
 
@@ -330,28 +330,46 @@ class MainWindowProcessing:
         # Only show processing time if the worker wasn't cancelled
         if not hasattr(self.main_window.worker, 'user_cancelled') or not self.main_window.worker.user_cancelled:
             # Read before the dialog opens: on_worker_finished clears the worker
+            processor = self.main_window.worker.processor
             failure_summary = self._batch_failure_summary()
+            report_path = processor.batch_report_path
 
             if self.main_window.processing_window:
                 self.main_window.processing_window.update_status(f"Total processing time: {processing_time}")
 
             if failure_summary:
-                failed = self.main_window.worker.processor.failed_directories
-                # Keep the dialog on screen for a large batch; the console has them all
-                shown = [
-                    f"{os.path.basename(f.source_directory)}: {f.reason}" for f in failed[:10]
-                ]
+                failed = processor.failed_directories
+                # Keep the dialog on screen for a large batch; the report has them all
+                lines = [f"{o.name}: {o.reason}" for o in failed[:10]]
                 if len(failed) > 10:
-                    shown.append(f"...and {len(failed) - 10} more (see the processing window)")
-                QMessageBox.warning(
-                    self.main_window,
-                    "Finished with errors",
-                    f"Processing finished in {processing_time}: {failure_summary}.\n\n"
-                    + "\n\n".join(shown)
+                    lines.append(f"...and {len(failed) - 10} more")
+                show, title = QMessageBox.warning, "Finished with errors"
+                text = f"Processing finished in {processing_time}: {failure_summary}."
+            else:
+                lines = []
+                show, title = QMessageBox.information, "Complete"
+                text = f"Processing completed in {processing_time}!"
+
+            with_errors = len(processor.completed_with_errors)
+            if with_errors:
+                lines.append(
+                    f"{with_errors} completed file{'' if with_errors == 1 else 's'} "
+                    "logged errors along the way."
                 )
+            text = "\n\n".join([text] + lines)
+
+            if not report_path:
+                show(self.main_window, title, text)
                 return
 
-            QMessageBox.information(self.main_window, "Complete", f"Processing completed in {processing_time}!")
+            buttons = QMessageBox.StandardButton
+            clicked = show(
+                self.main_window, title,
+                text + "\n\nClick Open to see the batch report.",
+                buttons.Open | buttons.Ok, buttons.Ok
+            )
+            if clicked == buttons.Open:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(report_path))
 
     def on_error(self, error_message):
         """Handle errors"""

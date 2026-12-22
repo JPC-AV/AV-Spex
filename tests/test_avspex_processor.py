@@ -349,9 +349,8 @@ def test_process_directories_continues_after_a_file_raises(monkeypatch, tmp_path
 
     assert seen == ["/src/a", "/src/b", "/src/c"]
     assert isinstance(result, str)
-    assert proc.failed_directories == [
-        ap.FailedDirectory("/src/b", "RuntimeError: tool exploded")
-    ]
+    (failed,) = proc.failed_directories
+    assert (failed.source_directory, failed.reason) == ("/src/b", "RuntimeError: tool exploded")
     assert proc.failure_summary() == "2 of 3 completed, 1 failed"
     signals.step_failed.emit.assert_called_once_with("All Processing")
     signals.error.emit.assert_not_called()
@@ -416,6 +415,49 @@ def test_process_directories_cancelled_file_is_not_a_failure(monkeypatch, tmp_pa
     assert proc.process_directories(["/src/a", "/src/b"]) is False
     assert seen == ["/src/a"]
     assert proc.failed_directories == []
+
+
+def test_batch_report_covers_errors_in_completed_files(monkeypatch, tmp_path):
+    def contents(source_directory, *a, **kw):
+        if source_directory == "/src/a":
+            ap.logger.critical("Video hashes do not match <a>")
+            ap.logger.warning("only a warning")
+        if source_directory == "/src/b":
+            raise RuntimeError("tool exploded")
+        return True
+
+    proc = _batch_processor(monkeypatch, tmp_path, contents)
+    proc.process_directories(["/src/a", "/src/b", "/src/c"])
+
+    assert [o.name for o in proc.completed_with_errors] == ["a"]
+    assert proc.outcomes[2].errors == []
+    page = open(proc.batch_report_path, encoding="utf-8").read()
+    assert "3 in batch: 2 completed, 1 failed (1 of the completed logged errors)" in page
+    assert "Video hashes do not match &lt;a&gt;" in page
+    assert "only a warning" not in page
+    assert "Traceback" in page and "tool exploded" in page
+
+
+def test_cancelled_batch_report_lists_what_never_started(monkeypatch, tmp_path):
+    def contents(source_directory, *a, **kw):
+        if source_directory == "/src/b":
+            proc.cancel()
+            return False
+        return True
+
+    proc = _batch_processor(monkeypatch, tmp_path, contents)
+    assert proc.process_directories(["/src/a", "/src/b", "/src/c"]) is False
+    page = open(proc.batch_report_path, encoding="utf-8").read()
+    assert "3 in batch: 1 completed, 1 cancelled, 1 not started" in page
+
+
+def test_single_directory_gets_a_batch_report_only_if_it_failed(monkeypatch):
+    proc = ap.AVSpexProcessor()
+    monkeypatch.setattr(proc, "process_single_directory", lambda src: src != "/bad")
+    proc.process_directories(["/good"])
+    assert proc.batch_report_path is None
+    proc.process_directories(["/bad"])
+    assert os.path.exists(proc.batch_report_path)
 
 
 def test_failures_do_not_carry_over_to_the_next_batch(monkeypatch):

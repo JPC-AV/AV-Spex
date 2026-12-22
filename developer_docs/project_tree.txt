@@ -106,6 +106,7 @@ JPC_AV_videoQC
         ├── ffprobe_import.py
         ├── filename_validate.py
         ├── generate_report.py
+        ├── batch_report.py
         ├── log_setup.py
         └── mediainfo_import.py
 └── tests
