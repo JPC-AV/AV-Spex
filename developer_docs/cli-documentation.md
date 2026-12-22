@@ -694,7 +694,9 @@ If cancellation occurs at any point, the method returns early with `False`.
 * The `video_id` (typically the filename without extension) is used for log banners, file naming, and output report generation.
 * Returns `False` if the directory is invalid or cannot be prepared (e.g., missing expected video file).
 
-   **Per-file logging**: Immediately after `initialize_directory()` returns, `process_single_directory()` calls `start_file_log(destination_directory, video_id)` to attach a `FileHandler` that captures all subsequent log records for this file into `{destination_directory}/YYYY-MM-DD_HH-MM-SS_{video_id}_log.log`. The remainder of the per-directory work runs inside a `try/finally`, with `stop_file_log()` in the `finally` block — so the per-file log handler is always detached, even on cancellation or unhandled exception.
+   **Per-file logging**: Immediately after `initialize_directory()` returns, `process_single_directory()` calls `start_file_log(destination_directory, video_id)` to attach a `FileHandler` that captures all subsequent log records for this file into `{destination_directory}/{video_id}_avspex_processing.log`. If that file cannot be opened (locked, or a network share is unreachable), a warning is logged and processing continues without it. The remainder of the per-directory work runs inside a `try/finally`, with `stop_file_log()` in the `finally` block — so the per-file log handler is always detached, even on cancellation or unhandled exception.
+
+   **Failures do not end the batch**: `process_directories()` catches any exception from a directory, records it (along with directories that could not be initialized) in `failed_directories`, and moves on to the next. The batch ends with a list of what failed and why, in the log and in the GUI's completion dialog. On the CLI, `av-spex` exits with status 1 if any directory failed.
 
 2. **Processing Manager Setup**
 

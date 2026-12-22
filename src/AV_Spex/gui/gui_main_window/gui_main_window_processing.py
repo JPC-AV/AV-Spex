@@ -1,3 +1,5 @@
+import os
+
 from PyQt6.QtWidgets import QApplication, QMessageBox
 from AV_Spex.gui.gui_processing_window import ProcessingWindow
 
@@ -156,6 +158,13 @@ class MainWindowProcessing:
             self.main_window.processing_window.progress_bar.setMaximum(total)
             self.main_window.processing_window.progress_bar.setValue(current)
 
+    def _batch_failure_summary(self):
+        """The worker's failure summary, or None if every file completed."""
+        worker = self.main_window.worker
+        if worker is None or worker.dry_run:
+            return None
+        return worker.processor.failure_summary()
+
     def on_worker_finished(self):
         """Handle worker thread completion."""
         # Check if this was a cancellation
@@ -169,7 +178,13 @@ class MainWindowProcessing:
         # Update UI to indicate processing is complete
         if hasattr(self.main_window, 'processing_window') and self.main_window.processing_window:
             if not was_cancelled and not was_dry_run:
-                    self.main_window.processing_window.update_status("Processing completed successfully!")
+                    failure_summary = self._batch_failure_summary()
+                    if failure_summary:
+                        self.main_window.processing_window.update_status(
+                            f"Processing finished with errors: {failure_summary}"
+                        )
+                    else:
+                        self.main_window.processing_window.update_status("Processing completed successfully!")
                     self.main_window.processing_window.progress_bar.setMaximum(100)
                     self.main_window.processing_window.progress_bar.setValue(100)
                     # To prevent "0%" showing when jobs are done.
@@ -314,9 +329,28 @@ class MainWindowProcessing:
         """Handle processing time message from worker"""
         # Only show processing time if the worker wasn't cancelled
         if not hasattr(self.main_window.worker, 'user_cancelled') or not self.main_window.worker.user_cancelled:
+            # Read before the dialog opens: on_worker_finished clears the worker
+            failure_summary = self._batch_failure_summary()
+
             if self.main_window.processing_window:
                 self.main_window.processing_window.update_status(f"Total processing time: {processing_time}")
-                
+
+            if failure_summary:
+                failed = self.main_window.worker.processor.failed_directories
+                # Keep the dialog on screen for a large batch; the console has them all
+                shown = [
+                    f"{os.path.basename(f.source_directory)}: {f.reason}" for f in failed[:10]
+                ]
+                if len(failed) > 10:
+                    shown.append(f"...and {len(failed) - 10} more (see the processing window)")
+                QMessageBox.warning(
+                    self.main_window,
+                    "Finished with errors",
+                    f"Processing finished in {processing_time}: {failure_summary}.\n\n"
+                    + "\n\n".join(shown)
+                )
+                return
+
             QMessageBox.information(self.main_window, "Complete", f"Processing completed in {processing_time}!")
 
     def on_error(self, error_message):

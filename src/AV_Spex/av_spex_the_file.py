@@ -717,11 +717,16 @@ def run_cli_mode(args):
 def run_avspex(source_directories, signals=None):
     processor = AVSpexProcessor(signals=signals)
     try:
-        formatted_time = processor.process_directories(source_directories)
-        return True
+        processor.process_directories(source_directories)
     except Exception as e:
         print(f"Error: {str(e)}")
         sys.exit(1)
+
+    # The batch runs to the end regardless, but a script calling av-spex
+    # needs to know that some directories did not make it
+    if processor.failed_directories:
+        sys.exit(1)
+    return True
 
 
 def main_gui():

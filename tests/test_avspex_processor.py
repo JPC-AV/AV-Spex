@@ -237,7 +237,8 @@ def test_process_single_directory_returns_false_when_init_fails(monkeypatch):
 
     result = proc.process_single_directory("/bad/dir")
     assert result is False
-    signals.error.emit.assert_called_once()
+    # signals.error would re-enable Check Spex while the batch is still running
+    signals.error.emit.assert_not_called()
 
 
 def test_process_single_directory_starts_and_stops_file_log_on_success(monkeypatch):
@@ -317,6 +318,125 @@ def test_process_directories_continues_after_per_file_log_io_error(monkeypatch, 
     assert processed == ["first", "second"]
     assert [c.args[0] for c in signals.file_completed.emit.call_args_list] == ["first", "second"]
     assert log_setup._current_file_handler is None
+
+
+def _batch_processor(monkeypatch, tmp_path, contents, signals=None):
+    """Processor whose directories initialize to real folders under tmp_path."""
+    def init(src):
+        name = os.path.basename(src)
+        dest = tmp_path / name
+        dest.mkdir(exist_ok=True)
+        return ("/v/in.mkv", name, str(dest), None)
+
+    monkeypatch.setattr(ap.dir_setup, "initialize_directory", init)
+    proc = ap.AVSpexProcessor(signals=signals)
+    monkeypatch.setattr(proc, "_process_directory_contents", contents)
+    return proc
+
+
+def test_process_directories_continues_after_a_file_raises(monkeypatch, tmp_path):
+    seen = []
+
+    def contents(source_directory, *a, **kw):
+        seen.append(source_directory)
+        if source_directory == "/src/b":
+            raise RuntimeError("tool exploded")
+        return True
+
+    signals = MagicMock()
+    proc = _batch_processor(monkeypatch, tmp_path, contents, signals)
+    result = proc.process_directories(["/src/a", "/src/b", "/src/c"])
+
+    assert seen == ["/src/a", "/src/b", "/src/c"]
+    assert isinstance(result, str)
+    assert proc.failed_directories == [
+        ap.FailedDirectory("/src/b", "RuntimeError: tool exploded")
+    ]
+    assert proc.failure_summary() == "2 of 3 completed, 1 failed"
+    signals.step_failed.emit.assert_called_once_with("All Processing")
+    signals.error.emit.assert_not_called()
+
+    # The traceback is in the failed file's own log, and only there
+    log_b = (tmp_path / "b" / "b_avspex_processing.log").read_text()
+    assert "Traceback" in log_b and "tool exploded" in log_b
+    assert "exploded" not in (tmp_path / "c" / "c_avspex_processing.log").read_text()
+
+
+def test_process_directories_continues_when_per_file_log_cannot_open(monkeypatch, tmp_path):
+    """Issue #356: EAGAIN from a NAS while opening one file's log ended the batch.
+    The file is still processed, just without its own log."""
+    import errno
+    from AV_Spex.utils import log_setup
+
+    real_handler = log_setup.logging.FileHandler
+
+    def flaky_handler(path, *a, **kw):
+        if "first" in os.path.basename(path):
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable", path)
+        return real_handler(path, *a, **kw)
+
+    monkeypatch.setattr(log_setup.logging, "FileHandler", flaky_handler)
+    seen = []
+    proc = _batch_processor(
+        monkeypatch, tmp_path, lambda src, *a, **kw: seen.append(src) or True
+    )
+    proc.process_directories(["/src/first", "/src/second"])
+
+    assert seen == ["/src/first", "/src/second"]
+    assert proc.failed_directories == []
+    assert (tmp_path / "second" / "second_avspex_processing.log").exists()
+
+
+def test_process_directories_records_rejected_and_unreadable_directories(monkeypatch):
+    def init(src):
+        if src == "/gone":
+            raise FileNotFoundError("no such directory")
+        return None
+
+    monkeypatch.setattr(ap.dir_setup, "initialize_directory", init)
+    proc = ap.AVSpexProcessor()
+    proc.process_directories(["/gone", "/no_video"])
+
+    assert [f.source_directory for f in proc.failed_directories] == ["/gone", "/no_video"]
+    assert proc.failed_directories[0].reason == "FileNotFoundError: no such directory"
+    assert "could not be prepared" in proc.failed_directories[1].reason
+
+
+def test_process_directories_cancelled_file_is_not_a_failure(monkeypatch, tmp_path):
+    """Killing a tool on cancel can raise; that is not a failed file, and the
+    batch must still stop."""
+    seen = []
+
+    def contents(source_directory, *a, **kw):
+        seen.append(source_directory)
+        proc.cancel()
+        raise RuntimeError("tool was killed")
+
+    proc = _batch_processor(monkeypatch, tmp_path, contents)
+    assert proc.process_directories(["/src/a", "/src/b"]) is False
+    assert seen == ["/src/a"]
+    assert proc.failed_directories == []
+
+
+def test_failures_do_not_carry_over_to_the_next_batch(monkeypatch):
+    proc = ap.AVSpexProcessor()
+    monkeypatch.setattr(proc, "process_single_directory", lambda src: src != "/bad")
+    proc.process_directories(["/bad"])
+    assert proc.failure_summary() == "0 of 1 completed, 1 failed"
+    proc.process_directories(["/good"])
+    assert proc.failure_summary() is None
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_run_avspex_exit_code_reflects_failures(monkeypatch, ok):
+    from AV_Spex import av_spex_the_file as cli
+    monkeypatch.setattr(ap.AVSpexProcessor, "process_single_directory", lambda self, src: ok)
+    if ok:
+        assert cli.run_avspex(["/a"]) is True
+    else:
+        with pytest.raises(SystemExit) as exc:
+            cli.run_avspex(["/a"])
+        assert exc.value.code == 1
 
 
 def test_process_single_directory_emits_file_completed(monkeypatch):
