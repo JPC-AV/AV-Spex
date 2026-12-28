@@ -1,6 +1,9 @@
+import os
+import shutil
+
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from AV_Spex.gui.gui_processing_window import ProcessingWindow
 
 from AV_Spex.utils.log_setup import logger
@@ -343,11 +346,11 @@ class MainWindowProcessing:
                 lines = [f"{o.name}: {o.reason}" for o in failed[:10]]
                 if len(failed) > 10:
                     lines.append(f"...and {len(failed) - 10} more")
-                show, title = QMessageBox.warning, "Finished with errors"
+                icon, title = QMessageBox.Icon.Warning, "Finished with errors"
                 text = f"Processing finished in {processing_time}: {failure_summary}."
             else:
                 lines = []
-                show, title = QMessageBox.information, "Complete"
+                icon, title = QMessageBox.Icon.Information, "Complete"
                 text = f"Processing completed in {processing_time}!"
 
             with_errors = len(processor.completed_with_errors)
@@ -358,18 +361,54 @@ class MainWindowProcessing:
                 )
             text = "\n\n".join([text] + lines)
 
-            if not report_path:
-                show(self.main_window, title, text)
+            self._show_completion_dialog(icon, title, text, report_path)
+
+    def _show_completion_dialog(self, icon, title, text, report_path=None):
+        """Show the end-of-run message, with batch report buttons if there is one."""
+        box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self.main_window)
+        if not report_path:
+            box.exec()
+            return
+
+        box.setInformativeText("A batch report is available.")
+        open_button = box.addButton("Open Report", QMessageBox.ButtonRole.ActionRole)
+        save_button = box.addButton("Save Report As...", QMessageBox.ButtonRole.ActionRole)
+        ok_button = box.button(QMessageBox.StandardButton.Ok)
+        box.setDefaultButton(ok_button)
+        box.setEscapeButton(ok_button)
+
+        # Any button closes a QMessageBox. Bring it back after Open or Save so
+        # doing one does not take away the other.
+        while True:
+            box.exec()
+            if box.clickedButton() is open_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(report_path))
+            elif box.clickedButton() is save_button:
+                self._save_batch_report_as(report_path)
+            else:
                 return
 
-            buttons = QMessageBox.StandardButton
-            clicked = show(
-                self.main_window, title,
-                text + "\n\nClick Open to see the batch report.",
-                buttons.Open | buttons.Ok, buttons.Ok
+    def _save_batch_report_as(self, report_path):
+        """Copy the batch report to a location the user picks."""
+        default_path = os.path.join(os.path.expanduser("~"), os.path.basename(report_path))
+        file_path, _ = QFileDialog.getSaveFileName(
+            self.main_window, "Save Batch Report", default_path, "HTML Files (*.html)"
+        )
+        if not file_path:
+            return  # user cancelled
+
+        try:
+            shutil.copyfile(report_path, file_path)
+        except shutil.SameFileError:
+            pass  # they picked the original, which is already saved there
+        except OSError as e:
+            logger.error(f"Could not save the batch report to {file_path}: {e}\n")
+            QMessageBox.warning(
+                self.main_window, "Report Not Saved",
+                f"Could not save the batch report to {file_path}:\n\n{e}"
             )
-            if clicked == buttons.Open:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(report_path))
+            return
+        logger.info(f"Batch report saved to {file_path}\n")
 
     def on_error(self, error_message):
         """Handle errors"""
