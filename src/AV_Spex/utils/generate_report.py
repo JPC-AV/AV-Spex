@@ -6643,10 +6643,11 @@ def generate_dropped_sample_html(frame_outputs):
                 every frequency. A splice is flagged only when the step stands out both from the predictable
                 part of the audio and in the band just below the Nyquist frequency (which recorded analog
                 content barely reaches), on every channel that carries signal at that moment.</li>
-            <li style="margin-bottom: 4px;"><strong>Digital-silence gaps</strong> &mdash; stretches where every
-                channel is exactly zero in the middle of the program. Recorded audio never does this on its own;
-                it means the capture chain stopped receiving audio. Gaps within a second of the start or end of
-                the file are ignored.</li>
+            <li style="margin-bottom: 4px;"><strong>Digital-silence gaps</strong> &mdash; stretches in the
+                middle of the program where every channel is exactly zero, or cuts abruptly to near-silence (below
+                &minus;90 dBFS, far under the noise of a tape) and back. This usually means the capture chain stopped
+                receiving audio or muted. A slow fade, or a quiet passage at the tape's own noise level, is not counted.
+                Gaps within a second of the start or end of the file are ignored.</li>
         </ul>
         <p style="margin: 0 0 10px 0;">
             A splice through quiet or slowly-changing audio makes only a small step and cannot be detected

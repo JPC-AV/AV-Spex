@@ -12,8 +12,9 @@ for the two signatures lost samples leave behind:
 * **splices** — a step discontinuity where the two sides of a gap were butted
   together off a zero crossing (heard as a click; seen as a thin full-band
   line in a spectrogram), and
-* **digital-silence gaps** — runs of exact zeros mid-program, where the capture
-  chain stopped receiving audio (input lost, de-embedder unlocked).
+* **digital-silence gaps** — runs mid-program where every channel drops to
+  exact zeros, or stops dead to near-silence, because the capture chain stopped
+  receiving audio or muted (input lost, de-embedder unlocked).
 
 A spectrogram PNG is still rendered for the report, as a picture for the
 operator. It is no longer analyzed: reading spike positions off a rendered
