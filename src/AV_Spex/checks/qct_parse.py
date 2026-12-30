@@ -1243,7 +1243,10 @@ _TC_ASTATS_MIN_WINDOWS = 2       # minimum consecutive windows to confirm TC
 # Per-channel TC indicators in astats — mean bands
 _TC_ASTATS_RMS_LEVEL_MIN = -30.0          # excludes silence (≪ -55 dBFS)
 _TC_ASTATS_RMS_LEVEL_MAX = -10.0
-_TC_ASTATS_CREST_FACTOR_MIN = 1.55        # excludes pure sine tone (≈1.41)
+# Lower bound sits between a pure sine tone (≈1.41) and the squarest real LTC
+# measured: JPC_AV_03924 has a median crest of 1.54 (5th–95th percentile
+# 1.48–1.64), so the earlier 1.55 missed its first 3.5 minutes and split the rest.
+_TC_ASTATS_CREST_FACTOR_MIN = 1.45
 # Mean per-channel crest of biphase mark TC clusters at ~2.0–2.22 in practice;
 # 2.25 keeps the program-audio rejection (≈3.0) while not fragmenting on
 # rounding noise at the boundary.

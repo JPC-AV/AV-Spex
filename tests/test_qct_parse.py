@@ -739,6 +739,32 @@ def test_tc_refine_astats_gaps_splits_on_real_gap():
     assert abs(refined[1].start_time - 50.0) < 0.3
 
 
+def _astats_frames_with_crest(crests, duration=120, fps=10):
+    """Continuous LTC-like frames whose crest factor cycles through `crests`."""
+    frames = _astats_frames([(duration, True)], fps=fps)
+    for i, f in enumerate(frames):
+        f["tags"]["lavfi.astats.1.Crest_factor"] = crests[i % len(crests)]
+    return frames
+
+
+def test_detect_astats_timecode_square_ltc_is_one_region():
+    """LTC squarer than most (JPC_AV_03924: median crest 1.537, 5th-95th
+    percentile 1.483-1.638) is found end to end as one region. With the crest
+    minimum at 1.55 its first 3.5 minutes were missed and the rest was split."""
+    frames = _astats_frames_with_crest([1.483, 1.515, 1.537, 1.560, 1.638])
+    regions = qp._detect_astats_timecode(frames)
+    assert len(regions) == 1
+    assert regions[0].start_time < 1.0
+    assert regions[0].end_time > frames[-1]["time"] - 1.0
+
+
+def test_detect_astats_timecode_rejects_sine_crest():
+    """A pure sine (crest 1.414) is not timecode even when every other metric
+    sits in the LTC bands: the crest minimum alone must reject it."""
+    frames = _astats_frames_with_crest([1.405, 1.414, 1.425])
+    assert qp._detect_astats_timecode(frames) == []
+
+
 # ===========================================================================
 # Section 3 — imbalance + duration helpers
 # ===========================================================================
