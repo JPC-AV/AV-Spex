@@ -739,6 +739,64 @@ def test_tc_refine_astats_gaps_splits_on_real_gap():
     assert abs(refined[1].start_time - 50.0) < 0.3
 
 
+def _astats_frames_with_crest(crests, duration=120, fps=10):
+    """Continuous LTC-like frames whose crest factor cycles through `crests`."""
+    frames = _astats_frames([(duration, True)], fps=fps)
+    for i, f in enumerate(frames):
+        f["tags"]["lavfi.astats.1.Crest_factor"] = crests[i % len(crests)]
+    return frames
+
+
+def test_detect_astats_timecode_square_ltc_is_one_region():
+    """LTC squarer than most (JPC_AV_03924: median crest 1.537, 5th-95th
+    percentile 1.483-1.638) is found end to end as one region. With the crest
+    minimum at 1.55 its first 3.5 minutes were missed and the rest was split."""
+    frames = _astats_frames_with_crest([1.483, 1.515, 1.537, 1.560, 1.638])
+    regions = qp._detect_astats_timecode(frames)
+    assert len(regions) == 1
+    assert regions[0].start_time < 1.0
+    assert regions[0].end_time > frames[-1]["time"] - 1.0
+
+
+def test_detect_astats_timecode_rejects_sine_crest():
+    """A pure sine (crest 1.414) is not timecode even when every other metric
+    sits in the LTC bands: the crest minimum alone must reject it."""
+    frames = _astats_frames_with_crest([1.405, 1.414, 1.425])
+    assert qp._detect_astats_timecode(frames) == []
+
+
+def test_detect_astats_timecode_high_crest_ltc_is_one_region():
+    """LTC at the top of the crest range (JPC_AV_02843: median 2.247, 1st-99th
+    percentile 2.219-2.277) is one region. With the crest maximum at 2.25,
+    sustained stretches just over it broke the tape into 112 pieces."""
+    # 5s stretches either side of 2.25: long enough to count as gaps if rejected
+    frames = _astats_frames_with_crest([2.225] * 50 + [2.270] * 50)
+    regions = qp._detect_astats_timecode(frames)
+    assert len(regions) == 1
+    assert regions[0].start_time < 1.0
+    assert regions[0].end_time > frames[-1]["time"] - 1.0
+
+
+def test_detect_astats_timecode_rejects_program_audio_crest():
+    """Program audio (crest around 3) is rejected on crest alone, even when
+    every other metric sits in the LTC bands."""
+    frames = _astats_frames_with_crest([2.8, 3.0, 3.2])
+    assert qp._detect_astats_timecode(frames) == []
+
+
+def test_detect_astats_timecode_reaches_end_past_brief_interruptions():
+    """Brief interruptions near the end of the TC spoil every 30s window that
+    contains them, but the region still runs to where the TC stops
+    (JPC_AV_02328 stopped 30s early with a 15s refinement margin)."""
+    frames = _astats_frames([(105, True), (0.3, False), (25, True), (0.3, False),
+                             (20, True), (0.3, False), (13, True), (90, False)])
+    tc_end = 105 + 25 + 20 + 13 + 3 * 0.3
+    regions = qp._detect_astats_timecode(frames)
+    assert len(regions) == 1
+    assert regions[0].start_time < 1.0
+    assert abs(regions[0].end_time - tc_end) < 1.0
+
+
 # ===========================================================================
 # Section 3 — imbalance + duration helpers
 # ===========================================================================

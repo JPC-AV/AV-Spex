@@ -1243,11 +1243,15 @@ _TC_ASTATS_MIN_WINDOWS = 2       # minimum consecutive windows to confirm TC
 # Per-channel TC indicators in astats — mean bands
 _TC_ASTATS_RMS_LEVEL_MIN = -30.0          # excludes silence (≪ -55 dBFS)
 _TC_ASTATS_RMS_LEVEL_MAX = -10.0
-_TC_ASTATS_CREST_FACTOR_MIN = 1.55        # excludes pure sine tone (≈1.41)
-# Mean per-channel crest of biphase mark TC clusters at ~2.0–2.22 in practice;
-# 2.25 keeps the program-audio rejection (≈3.0) while not fragmenting on
-# rounding noise at the boundary.
-_TC_ASTATS_CREST_FACTOR_MAX = 2.25
+# Lower bound sits between a pure sine tone (≈1.41) and the squarest real LTC
+# measured: JPC_AV_03924 has a median crest of 1.54 (5th–95th percentile
+# 1.48–1.64), so the earlier 1.55 missed its first 3.5 minutes and split the rest.
+_TC_ASTATS_CREST_FACTOR_MIN = 1.45
+# Mean per-channel crest of biphase mark TC reaches ~2.25 in practice:
+# JPC_AV_02843 sits at 2.247 (1st–99th percentile 2.219–2.277) for an hour, so
+# the earlier 2.25 broke it into 112 pieces. 2.35 clears it and keeps the
+# program-audio rejection (≈3.0).
+_TC_ASTATS_CREST_FACTOR_MAX = 2.35
 _TC_ASTATS_ZERO_CROSSINGS_RATE_MIN = 0.05  # excludes sub-kHz tones (≪0.05)
 _TC_ASTATS_ZERO_CROSSINGS_RATE_MAX = 0.10  # excludes silence (≈0.45)
 _TC_ASTATS_ENTROPY_MIN = 0.60             # excludes silence (≈0.28)
@@ -1272,7 +1276,10 @@ _TC_GAP_REFINE_SMOOTH_FRAMES = 3   # majority vote over +/- this many frames
 _TC_GAP_MERGE_SEC = 1.0            # merge non-TC runs split by a shorter TC flicker
 _TC_GAP_MIN_SEC = 2.0              # minimum sustained non-TC run to count as a real gap
 _TC_GAP_BRIDGE_SEC = 120.0         # bridge windowed regions up to this gap, then re-split
-_TC_GAP_REFINE_MARGIN_SEC = 15.0   # extend each bridged span by this much before re-scanning
+# Extend each bridged span by this much before re-scanning. Must outlast a run of
+# windows spoiled by brief interruptions near the end of the TC: JPC_AV_02328 has
+# three in its last minute, and a 15s margin stopped 30s early (45s just reached).
+_TC_GAP_REFINE_MARGIN_SEC = 60.0
 
 # ---------------------------------------------------------------------------
 # Audio dropout detection thresholds
