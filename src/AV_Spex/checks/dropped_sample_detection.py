@@ -41,7 +41,7 @@ import numpy as np
 
 from AV_Spex.utils.log_setup import logger, report_ffmpeg_stderr
 from AV_Spex.utils import ffprobe_probe
-from AV_Spex.checks import audio_discontinuity
+from AV_Spex.checks import audio_discontinuity, dropped_sample_media
 # Positions are reported as the file's own NDF/DF timecode, not raw
 # wall-clock seconds — see CLAUDE.md on time positions.
 from AV_Spex.checks.qct_parse import (
@@ -164,6 +164,11 @@ def detect_dropped_samples(video_path, video_id, output_dir,
         )
 
     splice_events, silence_gaps = _label_findings(video_path, scan)
+    # Waveforms and clips of the findings for the report (illustration only).
+    dropped_sample_media.add_finding_media(video_path, video_id, output_dir,
+                                           splice_events, silence_gaps, check_cancelled)
+    if check_cancelled():
+        return None
     splice_count = len(splice_events)
     gap_count = len(silence_gaps)
     # Gaps are reported per stream; a multi-stream file losing its input

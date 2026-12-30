@@ -36,6 +36,7 @@ def detect(tmp_path, monkeypatch):
         # No real file: keep timecode labelling off ffprobe.
         monkeypatch.setattr(ds.ffprobe_probe, 'frame_rate', lambda *a, **k: 30000 / 1001)
         monkeypatch.setattr(ds, '_get_video_start_timecode', lambda *a, **k: None)
+        monkeypatch.setattr(ds.dropped_sample_media, 'add_finding_media', lambda *a, **k: None)
         return ds.detect_dropped_samples(
             Path('/v.mkv'), 'V1', tmp_path, signals=None, check_cancelled=lambda: False)
     return _run

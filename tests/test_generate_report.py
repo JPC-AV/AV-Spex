@@ -1862,6 +1862,37 @@ def test_dropped_sample_report_labels_findings_and_notes_other_streams(tmp_path)
     assert '1 finding(s) on other audio streams' in html  # S2 is on stream 2
 
 
+def _finding_media_data():
+    return {
+        'status': 'critical', 'message': 'x', 'spike_count': 1,
+        'silence_gaps': [{'start_s': 13.0, 'end_s': 13.05, 'stream': 0, 'duration_ms': 50.0,
+                          'start_timecode': '00:00:13:00', 'waveform_file': 'V_dropped_samples/G1_waveform.png',
+                          'clip_file': 'V_dropped_samples/G1_clip.flac', 'clip_offset_s': 4.0}],
+        'splice_events': [{'time_s': 4.0, 'stream': 0, 'timecode': '00:00:04:00', 'score': 90, 'step_dbfs': -20}],
+    }
+
+
+def test_dropped_sample_report_embeds_waveforms_and_clips(tmp_path):
+    (tmp_path / 'V_dropped_samples').mkdir()
+    (tmp_path / 'V_dropped_samples' / 'G1_waveform.png').write_bytes(b'png')
+    (tmp_path / 'V_dropped_samples' / 'G1_clip.flac').write_bytes(b'flac')
+    html = gr.generate_dropped_sample_html(
+        {'dropped_sample_detection': _finding_media_data(), 'dropped_sample_media_dir': str(tmp_path)})
+    assert 'src="data:image/png;base64,cG5n"' in html
+    assert 'src="data:audio/flac;base64,ZmxhYw=="' in html
+    assert 'Finding is 4.0 s into the clip' in html
+    assert '1 more finding(s)' in html  # the splice has no media
+
+
+def test_dropped_sample_report_without_media_is_unchanged(tmp_path):
+    """Older sidecars name no media, and the files may have been removed."""
+    data = _finding_media_data()
+    for outputs in ({'dropped_sample_media_dir': str(tmp_path)}, {}):
+        html = gr.generate_dropped_sample_html({'dropped_sample_detection': data, **outputs})
+        assert '<audio' not in html and 'Waveforms and audio clips:' not in html
+        assert '>G1<' in html
+
+
 def test_spectrogram_marker_classes_are_styled():
     import inspect
     head = inspect.getsource(gr._report_head_html)
