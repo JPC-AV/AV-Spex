@@ -208,6 +208,7 @@ def test_update_tool_setting_qctools_rejects_check_tool(mock_cfg):
 @pytest.mark.parametrize("field", [
     "run_tool", "barsDetection", "evaluateBars", "thumbExport",
     "audio_analysis", "detect_clamped_levels",
+    "detect_chroma_phase_errors", "detect_tone_leak",
 ])
 def test_update_tool_setting_qct_parse_valid_fields(mock_cfg, field):
     config_edit.update_tool_setting([f"qct_parse.{field}"], True)
@@ -217,6 +218,12 @@ def test_update_tool_setting_qct_parse_valid_fields(mock_cfg, field):
 
 def test_update_tool_setting_qct_parse_rejects_unknown_field(mock_cfg):
     config_edit.update_tool_setting(["qct_parse.not_a_field"], True)
+    assert mock_cfg.update_config.called is False
+
+
+def test_update_tool_setting_qct_parse_rejects_non_bool_field(mock_cfg):
+    """evaluateBarsReference is a string; --on/--off would overwrite it with a bool."""
+    config_edit.update_tool_setting(["qct_parse.evaluateBarsReference"], True)
     assert mock_cfg.update_config.called is False
 
 
@@ -241,6 +248,17 @@ def test_update_tool_setting_multiple_specs_combined(mock_cfg):
     assert updates["tools"]["exiftool"] == {"check_tool": True}
     assert updates["tools"]["ffprobe"] == {"run_tool": True}
     assert updates["fixity"] == {"output_fixity": True}
+
+
+@pytest.mark.parametrize("tool, field_names", [
+    ("mediainfo", ("run_tool", "check_tool")),
+    ("qct_parse", ("run_tool", "detect_tone_leak")),
+])
+def test_update_tool_setting_keeps_every_field_of_one_tool(mock_cfg, tool, field_names):
+    """Two specs for the same tool must merge, not leave only the last one."""
+    config_edit.update_tool_setting([f"{tool}.{name}" for name in field_names], True)
+    updates = _last_updates(mock_cfg)
+    assert updates == {"tools": {tool: {name: True for name in field_names}}}
 
 
 def test_update_tool_setting_no_valid_specs_does_not_call_update(mock_cfg):
