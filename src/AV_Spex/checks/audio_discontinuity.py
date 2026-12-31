@@ -6,8 +6,8 @@ chain, the two sides of the gap are butted together wherever the waveform
 happens to be. Unlike a frame-accurate edit, that join is almost never at a
 zero crossing, so the waveform takes a step — a broadband click that shows up
 in a spectrogram as a thin vertical line. A capture that loses its input
-altogether (SDI cable pulled, de-embedder losing lock) instead writes exact
-digital zeros until the signal comes back.
+altogether (SDI cable pulled, de-embedder losing lock) or mutes instead writes
+digital silence, exact zeros or very nearly, until the signal comes back.
 
 This module looks for both directly in the decoded PCM:
 
@@ -29,15 +29,21 @@ This module looks for both directly in the decoded PCM:
   minimum over the channels that carry signal (a near-silent channel can't
   show a jump and is ignored rather than allowed to veto).
 
-* **Digital-silence gaps** — runs where every channel of a stream is exactly
-  zero, away from the head and tail of the file. Analog-origin audio never
-  produces exact zeros on its own; a run of them mid-program means the
-  capture chain stopped receiving audio.
+* **Digital-silence gaps** — runs where every channel of a stream drops out
+  together, away from the head and tail of the file. Two forms count:
+
+  1. *Exact zeros*. Analog-origin audio never produces them on its own; a run
+     of them mid-program means the capture chain stopped receiving audio.
+  2. *Near-silence* (every sample at or below NEAR_SILENCE_DBFS). Some chains
+     mute to a residue a few LSBs wide instead. Unlike exact zero this also
+     occurs in blank leader, run-out and empty tracks, so it counts only when
+     signal stops abruptly at its start and returns abruptly at its end.
 
 Calibration (Nov 2026): two LC-made test files (SmashEditTest.mkv — a few
 seconds cut out of a bars/tone recording; DropOutTest.mkv — SDI patch pulled
 three times) plus JPC sample tapes as negatives, and synthetic splices cut
-into real program audio. See tests/test_audio_discontinuity.py and
+into real program audio. Near-silence was added in Dec 2026 from three
+confirmed ~53 ms mutes (JPC_AV_01979, JPC_AV_04337). See tests/test_audio_discontinuity.py and
 developer_docs/processing-internals.md.
 
 Limits, stated plainly: a splice through quiet or slowly-varying content
@@ -105,6 +111,29 @@ EDGE_GUARD_S = 1.0
 
 # Digital-silence gaps shorter than this are ignored.
 MIN_SILENCE_GAP_MS = 5.0
+
+# Near-silence: every channel at or below this peak level, one 16-bit LSB. The
+# confirmed mutes peak at -108 dBFS inside their edges, so any limit from -105
+# to -80 finds them whole; at -80 the run-out of JPC_AV_04232 qualifies too.
+NEAR_SILENCE_DBFS = -90.0
+
+# A near-silent run is a gap only with signal on both sides of it. Taking the
+# strongest channel's RMS in GAP_SIGNAL_BLOCK_MS blocks over the GAP_SIGNAL_MS
+# before the run, and again after it, both of these must be above this level:
+#   - the block touching the run, so the signal stops dead. A fade is already
+#     far below program level in its last couple of ms.
+#   - the median block, so the signal is sustained. Ticks on an empty track
+#     are not program.
+# The quietest confirmed mute (JPC_AV_01979 at 235 s) sits in tape noise at
+# -64/-68 dBFS; the near-silent leaders of JPC_AV_03612/03613 are below -80 on
+# one side or both.
+GAP_SIGNAL_DBFS = -75.0
+GAP_SIGNAL_BLOCK_MS = 2.0
+GAP_SIGNAL_MS = 50.0
+
+# Near-silent runs separated by no more than this are one run, so a stray
+# sample inside a mute does not split it.
+NEAR_SILENCE_BRIDGE_MS = 1.0
 
 # A splice within this many ms of a silence-gap edge is that gap's edge, not a
 # separate finding.
@@ -306,13 +335,88 @@ def find_splices(a: np.ndarray, sample_rate: int, offset: int = 0,
     return events
 
 
+def _runs(mask: np.ndarray):
+    """(start, end) index pairs of the True runs in a 1-D bool array."""
+    edges = np.flatnonzero(np.diff(np.r_[0, mask.astype(np.int8), 0]))
+    return [(int(s), int(e)) for s, e in zip(edges[::2], edges[1::2])]
+
+
 def find_silence_runs(a: np.ndarray, min_len: int, offset: int = 0):
     """(start, end) absolute sample indices of all-channel exact-zero runs."""
-    z = np.all(a == 0, axis=1).astype(np.int8)
-    d = np.diff(np.r_[0, z, 0])
-    starts = np.where(d == 1)[0]
-    ends = np.where(d == -1)[0]
-    return [(int(s) + offset, int(e) + offset) for s, e in zip(starts, ends) if e - s >= min_len]
+    return [(s + offset, e + offset) for s, e in _runs(np.all(a == 0, axis=1))
+            if e - s >= min_len]
+
+
+@dataclass
+class _NearSilentRun:
+    start: int             # absolute sample indices
+    end: int
+    signal_before: bool    # signal right up to the start / from the end on
+    signal_after: bool
+
+
+def _find_near_silent_runs(a: np.ndarray, sample_rate: int, min_len: int,
+                           offset: int, valid: tuple) -> List[_NearSilentRun]:
+    """All-channel near-silent runs inside `valid` (lo, hi) local indices.
+
+    `a` must extend GAP_SIGNAL_MS past `valid` wherever the stream does. Runs
+    shorter than `min_len` are dropped (every zero crossing makes one), except
+    those touching either end of `valid`, which may continue in the next chunk.
+    """
+    lo, hi = valid
+    block = max(1, int(sample_rate * GAP_SIGNAL_BLOCK_MS / 1000))
+    span = block * max(1, int(GAP_SIGNAL_MS / GAP_SIGNAL_BLOCK_MS))
+    threshold = 10 ** (GAP_SIGNAL_DBFS / 20)
+
+    def has_signal(outward):
+        """`outward`: samples ordered from the run's edge away from it."""
+        blocks = outward[:len(outward) // block * block].reshape(-1, block, a.shape[1])
+        if not len(blocks):
+            return False
+        levels = np.sqrt(np.mean(blocks ** 2, axis=1)).max(axis=1)
+        return bool(levels[0] > threshold and np.median(levels) > threshold)
+
+    quiet = np.all(np.abs(a[lo:hi]) <= 10 ** (NEAR_SILENCE_DBFS / 20), axis=1)
+    return [_NearSilentRun(s + lo + offset, e + lo + offset,
+                           has_signal(a[max(0, s + lo - span):s + lo][::-1]),
+                           has_signal(a[e + lo:e + lo + span]))
+            for s, e in _runs(quiet)
+            if e - s >= min_len or s == 0 or e == hi - lo]
+
+
+def _join_near_silent_runs(runs: List[_NearSilentRun], max_gap: int) -> List[_NearSilentRun]:
+    """Merge runs no more than `max_gap` samples apart, keeping the outer sides."""
+    joined: List[_NearSilentRun] = []
+    for r in runs:
+        if joined and r.start - joined[-1].end <= max_gap:
+            joined[-1] = _NearSilentRun(joined[-1].start, r.end,
+                                        joined[-1].signal_before, r.signal_after)
+        else:
+            joined.append(r)
+    return joined
+
+
+def _select_gaps(zero_runs, near_runs: List[_NearSilentRun], sample_rate: int, n_samples: int):
+    """(start, end) of the runs that are gaps, in order.
+
+    Exact-zero runs need only length and distance from the ends of the stream.
+    Near-silent runs also need signal on both sides; one that qualifies takes
+    in any exact-zero runs within it.
+    """
+    min_len = int(sample_rate * MIN_SILENCE_GAP_MS / 1000)
+    guard = int(sample_rate * EDGE_GUARD_S)
+
+    def mid_program(s, e):
+        return e - s >= min_len and s > guard and e < n_samples - guard
+
+    # Stitch runs cut by a chunk join, drop the fragments, then bridge.
+    whole = [r for r in _join_near_silent_runs(near_runs, 0) if r.end - r.start >= min_len]
+    bridged = _join_near_silent_runs(whole, int(sample_rate * NEAR_SILENCE_BRIDGE_MS / 1000))
+    near = [(r.start, r.end) for r in bridged
+            if r.signal_before and r.signal_after and mid_program(r.start, r.end)]
+    zero = [(s, e) for s, e in zero_runs
+            if mid_program(s, e) and not any(ns <= s and e <= ne for ns, ne in near)]
+    return sorted(near + zero)
 
 
 # --- Decoding ---------------------------------------------------------------
@@ -382,6 +486,7 @@ def scan_audio_discontinuities(video_path, check_cancelled=None,
 
         stream_splices: List[SpliceEvent] = []
         zero_runs = []
+        near_runs: List[_NearSilentRun] = []
         carry = np.zeros((0, ch))
         buf_offset = 0     # absolute sample index of carry[0] / buf[0]
         first = True
@@ -403,6 +508,8 @@ def scan_audio_discontinuities(video_path, check_cancelled=None,
                 else:
                     zero_runs.append((rs, re_))
 
+            near_runs.extend(_find_near_silent_runs(buf, sr, min_gap, buf_offset, (lo, hi)))
+
             stream_splices.extend(find_splices(buf, sr, buf_offset, (lo, hi), s_idx))
 
             carry = buf[hi - ctx:] if hi - ctx > 0 else buf
@@ -421,8 +528,7 @@ def scan_audio_discontinuities(video_path, check_cancelled=None,
 
         guard = int(sr * EDGE_GUARD_S)
         gaps = [SilenceGap(round(s / sr, 4), round(e / sr, 4), s_idx)
-                for s, e in zero_runs
-                if e - s >= min_gap and s > guard and e < n_samples - guard]
+                for s, e in _select_gaps(zero_runs, near_runs, sr, n_samples)]
         scan.silence_gaps.extend(gaps)
 
         attr = GAP_EDGE_ATTRIBUTION_MS / 1000

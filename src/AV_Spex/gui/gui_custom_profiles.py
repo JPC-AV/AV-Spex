@@ -591,7 +591,7 @@ class CustomProfileDialog(QDialog, ThemeableMixin):
         self.dropped_sample_check = self._add_sub_option(
             detectors_layout, "Dropped Sample Detection",
             "Detect audio lost during capture: scans the audio for splice clicks (where dropped "
-            "frames butt the waveform together) and for stretches of digital silence mid-program.")
+            "frames butt the waveform together) and for stretches of digital silence.")
         detectors_group.setLayout(detectors_layout)
         frame_layout.addWidget(detectors_group)
 

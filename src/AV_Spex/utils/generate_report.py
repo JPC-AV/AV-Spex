@@ -366,6 +366,8 @@ def find_frame_analysis_outputs(source_directory, destination_directory, video_i
             # Extract dropped sample detection data
             if enhanced_data.get('dropped_sample_detection'):
                 frame_outputs['dropped_sample_detection'] = enhanced_data['dropped_sample_detection']
+                # Finding waveforms and clips are recorded relative to this
+                frame_outputs['dropped_sample_media_dir'] = destination_directory
                 # Check for spectrogram image
                 spec_path = enhanced_data['dropped_sample_detection'].get('spectrogram_path')
                 if spec_path and os.path.exists(spec_path):
@@ -6607,6 +6609,61 @@ def _spectrogram_markers_html(markers):
     return labels_html, ''.join(marks)
 
 
+def _dropped_sample_media_html(findings, media_dir):
+    """
+    Waveform picture and audio player for each dropped-sample finding that has them.
+
+    Args:
+        findings (list): (label, description, finding dict) per finding, in report order.
+        media_dir (str): Directory the findings' media paths are relative to.
+
+    Returns:
+        str: HTML, or empty string when no finding has media (e.g. older sidecars).
+    """
+    def _data_uri(finding, key, mime):
+        name = finding.get(key)
+        path = os.path.join(media_dir, name) if name and media_dir else None
+        if not path or not os.path.exists(path):
+            return None
+        try:
+            with open(path, 'rb') as f:
+                return f"data:{mime};base64,{b64encode(f.read()).decode('ascii')}"
+        except OSError as e:
+            logger.warning(f"Could not embed {name}: {e}")
+            return None
+
+    blocks = []
+    for label, description, finding in findings:
+        image = _data_uri(finding, 'waveform_file', 'image/png')
+        clip = _data_uri(finding, 'clip_file', 'audio/flac')
+        if not image and not clip:
+            continue
+        block = (f'<div style="margin: 0 0 20px 0;">'
+                 f'<p style="font-size: 13px; margin: 0 0 6px 0;"><strong>{label}</strong> &middot; {description}</p>')
+        if clip:
+            offset = finding.get('clip_offset_s')
+            where = f' <span style="font-size: 12px; color: #555;">Finding is {offset:.1f} s into the clip.</span>' \
+                if offset is not None else ''
+            block += (f'<div style="margin: 0 0 6px 0;"><audio controls src="{clip}" '
+                      f'style="vertical-align: middle;"></audio>{where}</div>')
+        if image:
+            block += (f'<img src="{image}" alt="Waveform of finding {label}" '
+                      f'style="max-width: 100%; border: 1px solid var(--report-border);" />')
+        blocks.append(block + '</div>')
+    if not blocks:
+        return ""
+
+    html = ('<p style="font-size: 13px; font-weight: bold; margin: 16px 0 6px 0;">Waveforms and audio clips:</p>'
+            '<p style="font-size: 12px; margin: 0 0 10px 0; color: #555;">Labels match the tables above. '
+            'Gaps are shaded; a dashed line marks a splice.</p>')
+    html += "".join(blocks)
+    missing = len(findings) - len(blocks)
+    if missing:
+        html += (f'<p style="font-size: 12px; margin: 0 0 10px 0; color: #555;">{missing} more finding(s) '
+                 f'are listed in the tables without a waveform or clip.</p>')
+    return html
+
+
 def generate_dropped_sample_html(frame_outputs):
     """
     Generates an HTML section for dropped sample detection results.
@@ -6643,15 +6700,17 @@ def generate_dropped_sample_html(frame_outputs):
                 every frequency. A splice is flagged only when the step stands out both from the predictable
                 part of the audio and in the band just below the Nyquist frequency (which recorded analog
                 content barely reaches), on every channel that carries signal at that moment.</li>
-            <li style="margin-bottom: 4px;"><strong>Digital-silence gaps</strong> &mdash; stretches where every
-                channel is exactly zero in the middle of the program. Recorded audio never does this on its own;
-                it means the capture chain stopped receiving audio. Gaps within a second of the start or end of
-                the file are ignored.</li>
+            <li style="margin-bottom: 4px;"><strong>Digital-silence gaps</strong> &mdash; stretches
+                where every channel is exactly zero, or cuts abruptly to near-silence (below
+                &minus;90 dBFS, far under the noise of a tape) and back. This usually means the capture chain stopped
+                receiving audio or muted. A slow fade, or a quiet passage at the tape's own noise level, is not counted.
+                Gaps within a second of the start or end of the file are ignored. A gap can also fall in the
+                static or blank tape after the program ends.</li>
         </ul>
         <p style="margin: 0 0 10px 0;">
             A splice through quiet or slowly-changing audio makes only a small step and cannot be detected
             (it is also unlikely to be audible). A clean result means no audible splice was found, not that
-            no sample was lost. Listen at the listed timecodes to confirm a finding.
+            no sample was lost. Use the waveforms and audio clips to confirm a finding.
         </p>
         <p style="margin: 0;">
             The audio and video stream durations are shown for reference only: healthy captures commonly differ
@@ -6757,6 +6816,14 @@ def generate_dropped_sample_html(frame_outputs):
             </tr>
             """
         html += "</table>"
+
+    html += _dropped_sample_media_html(
+        [(f"G{n}", f"digital-silence gap at {g.get('start_timecode') or f'''{g.get('start_s', 0):.3f} s'''}"
+                   f" ({g.get('duration_ms', 0):.0f} ms)", g)
+         for n, (_, g, _streams) in enumerate(grouped_gaps, 1)]
+        + [(f"S{n}", f"splice at {e.get('timecode') or f'''{e.get('time_s', 0):.3f} s'''}", e)
+           for n, e in enumerate(splice_events, 1)],
+        frame_outputs.get('dropped_sample_media_dir'))
 
     # Embed spectrogram image, transcoded to JPEG in memory for the report
     # (cuts the embedded payload ~5–10x).

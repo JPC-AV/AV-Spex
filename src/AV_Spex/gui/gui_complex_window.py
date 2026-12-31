@@ -436,7 +436,7 @@ class ComplexWindow(QWidget, ThemeableMixin):
         self._add_option(layout, self.enable_dropped_sample_cb, self._desc_label(
             "Detect audio lost during capture: scans the audio for splice "
             "clicks (where dropped frames butt the waveform together) and "
-            "for stretches of digital silence mid-program."))
+            "for stretches of digital silence."))
 
         self.audio_group.setLayout(layout)
         main_layout.addWidget(self.audio_group)

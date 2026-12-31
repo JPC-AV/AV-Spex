@@ -36,6 +36,7 @@ def detect(tmp_path, monkeypatch):
         # No real file: keep timecode labelling off ffprobe.
         monkeypatch.setattr(ds.ffprobe_probe, 'frame_rate', lambda *a, **k: 30000 / 1001)
         monkeypatch.setattr(ds, '_get_video_start_timecode', lambda *a, **k: None)
+        monkeypatch.setattr(ds.dropped_sample_media, 'add_finding_media', lambda *a, **k: None)
         return ds.detect_dropped_samples(
             Path('/v.mkv'), 'V1', tmp_path, signals=None, check_cancelled=lambda: False)
     return _run
@@ -108,12 +109,25 @@ def test_three_splices_are_critical(detect):
     assert detect(scan=_scan(splices=ev)).status == 'critical'
 
 
-def test_a_silence_gap_is_critical(detect):
+def test_a_silence_gap_is_a_warning(detect):
     result = detect(scan=_scan(gaps=[SilenceGap(13.6512, 15.2481, 0)]))
-    assert result.status == 'critical'
+    assert result.status == 'warning'
+    assert 'mid-program' not in result.message
     assert result.silence_gaps[0]['duration_ms'] == pytest.approx(1596.9, abs=0.1)
     assert result.silence_gaps[0]['start_timecode'] == '00:00:13:19'
     assert result.estimated_loss_ms == pytest.approx(1596.9, abs=0.1)
+
+
+def test_many_gaps_are_still_a_warning(detect):
+    gaps = [SilenceGap(t, t + 0.2, 0) for t in (10.0, 20.0, 30.0, 40.0)]
+    assert detect(scan=_scan(gaps=gaps)).status == 'warning'
+
+
+def test_gaps_do_not_change_how_splices_are_rated(detect):
+    gap = [SilenceGap(13.0, 13.2, 0)]
+    ev = [SpliceEvent(t, 0, 100.0, -20.0, 2) for t in (10.0, 20.0, 30.0)]
+    assert detect(scan=_scan(splices=ev[:2], gaps=gap)).status == 'warning'
+    assert detect(scan=_scan(splices=ev, gaps=gap)).status == 'critical'
 
 
 def test_the_same_gap_on_two_streams_counts_once(detect):

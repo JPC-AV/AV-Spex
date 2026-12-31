@@ -12,8 +12,9 @@ for the two signatures lost samples leave behind:
 * **splices** — a step discontinuity where the two sides of a gap were butted
   together off a zero crossing (heard as a click; seen as a thin full-band
   line in a spectrogram), and
-* **digital-silence gaps** — runs of exact zeros mid-program, where the capture
-  chain stopped receiving audio (input lost, de-embedder unlocked).
+* **digital-silence gaps** — runs where every channel drops to
+  exact zeros, or stops dead to near-silence, because the capture chain stopped
+  receiving audio or muted (input lost, de-embedder unlocked).
 
 A spectrogram PNG is still rendered for the report, as a picture for the
 operator. It is no longer analyzed: reading spike positions off a rendered
@@ -40,7 +41,7 @@ import numpy as np
 
 from AV_Spex.utils.log_setup import logger, report_ffmpeg_stderr
 from AV_Spex.utils import ffprobe_probe
-from AV_Spex.checks import audio_discontinuity
+from AV_Spex.checks import audio_discontinuity, dropped_sample_media
 # Positions are reported as the file's own NDF/DF timecode, not raw
 # wall-clock seconds — see CLAUDE.md on time positions.
 from AV_Spex.checks.qct_parse import (
@@ -163,6 +164,11 @@ def detect_dropped_samples(video_path, video_id, output_dir,
         )
 
     splice_events, silence_gaps = _label_findings(video_path, scan)
+    # Waveforms and clips of the findings for the report (illustration only).
+    dropped_sample_media.add_finding_media(video_path, video_id, output_dir,
+                                           splice_events, silence_gaps, check_cancelled)
+    if check_cancelled():
+        return None
     splice_count = len(splice_events)
     gap_count = len(silence_gaps)
     # Gaps are reported per stream; a multi-stream file losing its input
@@ -178,7 +184,7 @@ def detect_dropped_samples(video_path, video_id, output_dir,
 
     parts = []
     if distinct_gaps:
-        parts.append(f"{distinct_gaps} digital-silence gap(s) mid-program "
+        parts.append(f"{distinct_gaps} digital-silence gap(s) "
                      f"({gap_loss_ms:.0f}ms of audio missing)")
     if splice_count:
         parts.append(f"{splice_count} audio splice discontinuit{'y' if splice_count == 1 else 'ies'}")
@@ -439,8 +445,9 @@ def _compute_dropped_sample_score(splice_count: int, gap_count: int) -> Tuple[fl
     """
     Risk score and status from the audio scan.
 
-    - A digital-silence gap mid-program is near-certain evidence the capture
-      chain lost audio: critical.
+    - Digital-silence gaps are near-certain evidence the capture chain lost
+      audio, but not that program was lost (a gap can fall in the static after
+      the program ends, and the two are not told apart): warning, however many.
     - Splices are strong but not certain evidence (a rare content transient
       can pass both detectors): warning, escalating to critical at 3+.
 
@@ -456,7 +463,7 @@ def _compute_dropped_sample_score(splice_count: int, gap_count: int) -> Tuple[fl
 
     if score == 0:
         status = 'clean'
-    elif gap_count == 0 and splice_count < 3:
+    elif splice_count < 3:
         status = 'warning'
     else:
         status = 'critical'
