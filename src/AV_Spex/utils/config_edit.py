@@ -706,21 +706,21 @@ def update_tool_setting(tool_names: List[str], value: bool):
                 if field not in ('run_mediaconch',):
                     logger.warning(f"Invalid field '{field}' for mediaconch. To turn mediaconch on/off use 'mediaconch.run_mediaconch'.")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             # QCTools only has run_tool
             elif tool_name == 'qctools':
                 if field not in ('run_tool',):
                     logger.warning(f"Invalid field '{field}' for qctools. Must be 'run_tool'")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             # QCT Parse uses booleans for all fields
             elif tool_name == 'qct_parse':
                 if field not in _QCT_PARSE_TOGGLES:
                     logger.warning(f"Invalid field '{field}' for qct_parse")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
 
             # CLAMS detection: top-level run_tool runs both bars and tone
             # detectors. Numeric tuning is JSON-only (nested under bars/tone).
@@ -731,14 +731,14 @@ def update_tool_setting(tool_names: List[str], value: bool):
                         f"is settable from the CLI; tune bars/tone parameters in the JSON config."
                     )
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
 
             # Standard tools with check_tool/run_tool fields
             else:
                 if field not in ('check_tool', 'run_tool'):
                     logger.warning(f"Invalid field '{field}' for {tool_name}. Must be 'check_tool' or 'run_tool'")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             logger.debug(f"{tool_name}.{field} will be set to {value}")
             
