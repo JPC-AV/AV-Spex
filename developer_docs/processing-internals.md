@@ -1,6 +1,6 @@
 # AV Spex — Processing Internals
 
-Deep reference for the analysis subsystems. CLAUDE.md carries a one-paragraph summary of each; the full detail lives here. Read this when working **inside** frame analysis, qct-parse, or CLAMS detection.
+Deep reference for the analysis subsystems. CLAUDE.md carries a short summary of each; the full detail lives here, with design decisions and rejected approaches in `architecture-notes.md`. Read this when working **inside** frame analysis, qct-parse, or CLAMS detection.
 
 ---
 
@@ -106,7 +106,7 @@ CLAMS detection runs before qct-parse in `process_qctools_output()`. Consensus t
 
 The HTML report's bars comparison table (`make_bars_detection_comparison_html`) mirrors this: rows are sorted chronologically, and head candidates are classified by the same 30s time window, not by pass label.
 
-Calibration ground truth (see also the memory file / July 2026 work): JPC_AV_02212 (bars 0:00–0:15, SSIM 0.85) and JPC_AV_01056 (bars 0:08–0:18 at SSIM 0.696–0.699, saturated slate after, tail bars 2:37–2:39 at 0.7005).
+Calibration ground truth (July 2026): JPC_AV_02212 (bars 0:00–0:15, SSIM 0.85) and JPC_AV_01056 (bars 0:08–0:18 at SSIM 0.696–0.699, saturated slate after, tail bars 2:37–2:39 at 0.7005).
 
 ---
 
