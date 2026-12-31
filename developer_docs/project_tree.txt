@@ -1,9 +1,13 @@
 JPC_AV_videoQC
+├── .claude/skills
+├── CLAUDE.md
 ├── LICENSE
 ├── README.md
 ├── av_spex_launcher.py
 ├── av_spex_the_logo.icns
+├── dev_tools
 ├── developer_docs
+├── docs
 ├── images_for_readme
 ├── avspex.spec
 ├── logs
@@ -14,11 +18,13 @@ JPC_AV_videoQC
     ├── checks
     │   ├── __init__.py
     │   ├── __pycache__
+    │   ├── audio_discontinuity.py
     │   ├── audio_stream_stats.py
     │   ├── bars_detection_clams.py
     │   ├── bin_scoring.py
     │   ├── bin_suitability.py
     │   ├── dropped_sample_detection.py
+    │   ├── dropped_sample_media.py
     │   ├── duplicate_frame_detection.py
     │   ├── embed_fixity.py
     │   ├── exiftool_check.py
@@ -35,7 +41,8 @@ JPC_AV_videoQC
     │   ├── qct_parse.py
     │   ├── qctools_bin_profile.py
     │   ├── tone_detection_clams.py
-    │   └── tone_leak_check.py
+    │   ├── tone_leak_check.py
+    │   └── video_dropout_detection.py
     ├── config
     │   ├── checks_config.json
     │   ├── exiftool_config.json
@@ -59,8 +66,10 @@ JPC_AV_videoQC
     │   ├── gui_custom_ffprobe.py
     │   ├── gui_custom_filename.py
     │   ├── gui_custom_mediainfo.py
+    │   ├── gui_custom_profile_common.py
     │   ├── gui_custom_profiles.py
     │   ├── gui_custom_signalflow.py
+    │   ├── gui_help_window.py
     |   |── gui_import_tab.py
     |   |── gui_main.py
     |   |── gui_main_window
@@ -73,7 +82,10 @@ JPC_AV_videoQC
     |   |── gui_processing_window.py
     |   |── gui_processing_window_console.py
     |   |── gui_signals.py
+    |   |── gui_spex_cards.py
     |   |── gui_spex_tab.py
+    |   |── gui_spex_view_dialog.py
+    |   |── gui_spex_window.py
     |   └── gui_theme_manager.py
     ├── logo_image_files
     │   ├── Branding_avspex_noJPC_030725.png
@@ -104,8 +116,13 @@ JPC_AV_videoQC
         ├── dir_setup.py
         ├── exiftool_import.py
         ├── ffprobe_import.py
+        ├── ffprobe_probe.py
         ├── filename_validate.py
+        ├── fixity_summary.py
         ├── generate_report.py
+        ├── batch_report.py
         ├── log_setup.py
-        └── mediainfo_import.py
+        ├── mediainfo_import.py
+        ├── profile_import.py
+        └── spex_summaries.py
 └── tests

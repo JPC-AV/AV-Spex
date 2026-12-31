@@ -605,12 +605,12 @@ CLI: `av-spex --enable-tone-leak-detection {on,off}`
 
 ### Dropped Sample Detection
 
-Identifies potential audio sample drops caused by TBC/framesync devices or analog-to-digital converters during digitization. Two indicators are analyzed:
+Looks for audio lost during digitization — frames dropped by a TBC, framesync or capture device, or the input signal dropping out. The decoded audio of every stream is scanned for two signatures:
 
-- **Spectrogram spike analysis** — A spectrogram of the full audio is generated with FFmpeg. Bright vertical lines spanning the entire frequency range indicate audible pops/clicks from dropped samples; the image is analyzed programmatically to detect and count these spikes.
-- **Audio/video duration mismatch** — Dropped samples cause the audio stream to be slightly shorter than the video stream, so any measurable difference between the two durations is flagged.
+- **Splices** — when audio is lost, the two sides of the gap are joined wherever the waveform happens to be, almost never at a zero crossing. The waveform takes a step, heard as a click and seen in a spectrogram as a thin line through every frequency. A splice is flagged only when the step stands out both from the predictable part of the audio and in the band just below the Nyquist frequency (which recorded analog content barely reaches), on every channel carrying signal at that moment. Flagged as a warning (critical at three or more).
+- **Digital-silence gaps** — stretches where every channel is exactly zero, or cuts abruptly to near-silence (below −90 dBFS, far under the noise of a tape) and back. This usually means the capture chain stopped receiving audio or muted. A slow fade, or a quiet passage at the tape's own noise level, is not counted. Gaps within a second of the start or end of the file are ignored. Flagged as a warning, wherever in the file they fall: a gap in the static after the program ends is reported too.
 
-Both signals are combined into a weighted risk score, escalated when both indicators are present. The spectrogram, spike count, estimated loss, and spike timestamps are included in the HTML report.
+A splice through quiet or slowly-changing audio makes only a small step and cannot be detected (it is also unlikely to be audible), so a clean result means no audible splice was found. Positions are listed in the file's own timecode — listen there to confirm a finding. For up to 10 findings, the HTML report also includes a waveform picture and an audio clip to play; the files are saved in `{video_id}_dropped_samples` inside the `_qc_metadata` folder. A spectrogram of the full audio is included in the HTML report as a picture. The audio/video stream duration difference is shown for reference only; healthy captures commonly differ by tens to hundreds of milliseconds.
 
 CLI: `av-spex --enable-dropped-sample-detection {on,off}`
 
@@ -769,7 +769,7 @@ The exported file wraps everything in a top-level key naming the config, so `my_
       "qctools_ext": "qctools.xml.gz",
       "frame_analysis": {
         "enable_duplicate_frame_detection": true,
-        "duplicate_min_run_length": 2
+        "duplicate_min_run_length": 1
       }
     },
     "fixity": { "...": "..." },
@@ -778,7 +778,7 @@ The exported file wraps everything in a top-level key naming the config, so `my_
 }
 ```
 
-Change `duplicate_min_run_length` from `2` to `4` — the value is the number of consecutive low-difference frames, so a run of 4 means a freeze of 5 identical frames — save the file, and import it:
+Change `duplicate_min_run_length` from `1` to `4` — the value is the number of consecutive low-difference frames, so a run of 4 means a freeze of 5 identical frames — save the file, and import it:
 
 ```bash
 av-spex --import-config my_checks.json
