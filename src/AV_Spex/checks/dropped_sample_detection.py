@@ -12,7 +12,7 @@ for the two signatures lost samples leave behind:
 * **splices** — a step discontinuity where the two sides of a gap were butted
   together off a zero crossing (heard as a click; seen as a thin full-band
   line in a spectrogram), and
-* **digital-silence gaps** — runs mid-program where every channel drops to
+* **digital-silence gaps** — runs where every channel drops to
   exact zeros, or stops dead to near-silence, because the capture chain stopped
   receiving audio or muted (input lost, de-embedder unlocked).
 
@@ -184,7 +184,7 @@ def detect_dropped_samples(video_path, video_id, output_dir,
 
     parts = []
     if distinct_gaps:
-        parts.append(f"{distinct_gaps} digital-silence gap(s) mid-program "
+        parts.append(f"{distinct_gaps} digital-silence gap(s) "
                      f"({gap_loss_ms:.0f}ms of audio missing)")
     if splice_count:
         parts.append(f"{splice_count} audio splice discontinuit{'y' if splice_count == 1 else 'ies'}")
@@ -445,8 +445,9 @@ def _compute_dropped_sample_score(splice_count: int, gap_count: int) -> Tuple[fl
     """
     Risk score and status from the audio scan.
 
-    - A digital-silence gap mid-program is near-certain evidence the capture
-      chain lost audio: critical.
+    - Digital-silence gaps are near-certain evidence the capture chain lost
+      audio, but not that program was lost (a gap can fall in the static after
+      the program ends, and the two are not told apart): warning, however many.
     - Splices are strong but not certain evidence (a rare content transient
       can pass both detectors): warning, escalating to critical at 3+.
 
@@ -462,7 +463,7 @@ def _compute_dropped_sample_score(splice_count: int, gap_count: int) -> Tuple[fl
 
     if score == 0:
         status = 'clean'
-    elif gap_count == 0 and splice_count < 3:
+    elif splice_count < 3:
         status = 'warning'
     else:
         status = 'critical'
