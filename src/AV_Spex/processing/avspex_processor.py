@@ -12,6 +12,9 @@ from dataclasses import asdict
 
 from AV_Spex.processing.processing_mgmt import ProcessingManager
 from AV_Spex.utils import dir_setup
+from AV_Spex.utils.batch_report import (
+    DirectoryOutcome, collect_errors, write_batch_report, FAILED, CANCELLED, COMPLETED, NOT_STARTED
+)
 from AV_Spex.utils.log_setup import logger, start_file_log, stop_file_log, format_elapsed
 from AV_Spex.utils.config_setup import ChecksConfig, SpexConfig
 from AV_Spex.utils.config_manager import ConfigManager
@@ -47,8 +50,9 @@ def print_nmaahc_logo():
     print(f'{nmaahc_icon}\n')
 
 
-def log_overall_time(overall_start_time, overall_end_time):
-    logger.warning(f'All files processed!\n')
+def log_overall_time(overall_start_time, overall_end_time, all_succeeded=True):
+    if all_succeeded:
+        logger.warning(f'All files processed!\n')
     overall_total_time = overall_end_time - overall_start_time
     # format_elapsed() rather than strftime/gmtime, which wraps a >24 hour run
     # back to 00:xx:xx (batches of full-length tapes routinely run past a day)
@@ -65,6 +69,11 @@ class AVSpexProcessor:
         self.signals = signals
         self._cancelled = False
         self._cancel_emitted = False 
+
+        # Outcome of the current/most recent process_directories() call
+        self.total_directories = 0
+        self.outcomes = []             # one DirectoryOutcome per directory reached
+        self.batch_report_path = None
 
         self.config_mgr = ConfigManager()
         # logger.debug("==== PROCESSOR INITIALIZATION DEBUGGING ====")
@@ -94,7 +103,58 @@ class AVSpexProcessor:
             self._cancel_emitted = True
         return self._cancelled
 
+    @property
+    def failed_directories(self):
+        return [o for o in self.outcomes if o.status == FAILED]
+
+    @property
+    def completed_with_errors(self):
+        """Directories that ran to the end but logged errors on the way."""
+        return [o for o in self.outcomes if o.status == COMPLETED and o.errors]
+
+    def failure_summary(self):
+        """One line on how many directories failed, or None if none did."""
+        failed = len(self.failed_directories)
+        if not failed:
+            return None
+        completed = self.total_directories - failed
+        return f"{completed} of {self.total_directories} completed, {failed} failed"
+
+    def _report_batch(self, source_directories, start_time):
+        """Log what failed, and write the batch report if there is a use for one."""
+        if self.failed_directories:
+            if not self._cancelled:
+                logger.error(f"Batch finished with errors: {self.failure_summary()}\n")
+            self._log_failed_directories()
+
+        # A lone directory has its own report, unless it failed before getting one
+        if self.total_directories > 1 or self.failed_directories:
+            not_started = [
+                DirectoryOutcome(os.path.normpath(d), NOT_STARTED)
+                for d in source_directories[len(self.outcomes):]
+            ]
+            self.batch_report_path = write_batch_report(
+                self.outcomes + not_started, time.time() - start_time
+            )
+
+    def _log_failed_directories(self):
+        logger.error("The following could not be processed:")
+        for failure in self.failed_directories:
+            logger.error(f"  {failure.source_directory}: {failure.reason}")
+        logger.error("")
+
     def process_directories(self, source_directories):
+        """
+        Process each directory in turn. One that fails is recorded in
+        self.failed_directories and the batch moves on to the next.
+
+        Returns:
+            str: Formatted overall processing time, or False if cancelled
+        """
+        self.total_directories = len(source_directories)
+        self.outcomes = []
+        self.batch_report_path = None
+
         if self.check_cancelled():
             return False
 
@@ -103,18 +163,53 @@ class AVSpexProcessor:
 
         for idx, source_directory in enumerate(source_directories, 1):
             if self.check_cancelled():
+                self._report_batch(source_directories, overall_start_time)
                 return False
 
             if self.signals:
                 self.signals.file_started.emit(source_directory, idx, total_dirs)
             
-            source_directory = os.path.normpath(source_directory)
-            self.process_single_directory(source_directory)
+            outcome = DirectoryOutcome(os.path.normpath(source_directory))
+            start_time = time.monotonic()
+            try:
+                with collect_errors(outcome):
+                    # False without a cancellation means the directory was rejected
+                    if self.process_single_directory(outcome.source_directory) is False:
+                        outcome.status = FAILED
+                        outcome.reason = (
+                            "could not be prepared for processing (no single input "
+                            "video file, or an invalid filename; see the console output for details)"
+                        )
+            except Exception as e:
+                # An unexpected error in one file must not end the whole batch
+                # (process_single_directory has already logged the traceback)
+                outcome.status = FAILED
+                outcome.reason = f"{type(e).__name__}: {e}"
+            outcome.elapsed_seconds = time.monotonic() - start_time
+            self.outcomes.append(outcome)
+
+            if self.check_cancelled():
+                # A cancelled directory has not failed, even if killing a tool raised
+                outcome.status = CANCELLED
+                outcome.reason = ""
+                self._report_batch(source_directories, overall_start_time)
+                return False
+
+            if outcome.status == FAILED:
+                if self.signals:
+                    self.signals.step_failed.emit("All Processing")
+                if idx < total_dirs:
+                    logger.warning("Continuing with the next directory.\n")
 
         overall_end_time = time.time()
-        formatted_time =  log_overall_time(overall_start_time, overall_end_time)
+        self._report_batch(source_directories, overall_start_time)
 
-        if self.signals:
+        formatted_time = log_overall_time(
+            overall_start_time, overall_end_time,
+            all_succeeded=not self.failed_directories
+        )
+
+        if self.signals and not self.failed_directories:
             # Signal that all processing is complete
             self.signals.step_completed.emit("All Processing")
             
@@ -124,10 +219,15 @@ class AVSpexProcessor:
         if self.check_cancelled():
             return False
 
-        init_dir_result = dir_setup.initialize_directory(source_directory)
+        try:
+            init_dir_result = dir_setup.initialize_directory(source_directory)
+        except Exception:
+            logger.exception(f"Error preparing {source_directory}")
+            raise
         if init_dir_result is None:
-            if self.signals:
-                self.signals.error.emit(f"Failed to initialize directory: {source_directory}")
+            # Not signals.error: that puts the GUI in its "run is over" state
+            # while the rest of the batch is still going
+            logger.error(f"Failed to initialize directory: {source_directory}\n")
             return False
 
         video_path, video_id, destination_directory, access_file_found = init_dir_result
@@ -135,7 +235,8 @@ class AVSpexProcessor:
         # START PER-FILE LOGGING
         # Capture all logs for this specific file to the qc_metadata directory
         per_file_log_path = start_file_log(destination_directory, video_id)
-        logger.debug(f"Per-file log started: {per_file_log_path}")
+        if per_file_log_path:
+            logger.debug(f"Per-file log started: {per_file_log_path}")
         
         try:
             # Wrap all processing in try/finally to ensure we always stop the file log
@@ -143,6 +244,11 @@ class AVSpexProcessor:
                 source_directory, video_path, video_id, 
                 destination_directory, access_file_found
             )
+        except Exception:
+            # Logged here, before the per-file log closes, so the traceback
+            # ends up in the log of the file it belongs to
+            logger.exception(f"Error processing {source_directory}")
+            raise
         finally:
             # STOP PER-FILE LOGGING
             # Always stop the per-file log, even if processing fails or is cancelled

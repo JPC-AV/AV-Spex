@@ -228,7 +228,9 @@ def start_file_log(output_directory, video_id, log_level=logging.DEBUG):
         log_level (int): Minimum log level to capture (default: DEBUG)
     
     Returns:
-        str: Path to the created log file
+        str: Path to the created log file, or None if it could not be opened
+            (e.g. locked or unreachable on a network share). Processing can go
+            on without it; the main log and console still get everything.
     """
     global _current_file_handler, _current_file_start
 
@@ -241,15 +243,22 @@ def start_file_log(output_directory, video_id, log_level=logging.DEBUG):
 
     # If a log from a previous run exists, write a separator directly to the
     # file (not through the logger, so it doesn't echo to console/main log)
-    if os.path.isfile(log_path) and os.path.getsize(log_path) > 0:
-        with open(log_path, 'a', encoding='utf-8') as existing_log:
-            existing_log.write('\n\n')
-            existing_log.write('=' * 80 + '\n')
-            existing_log.write(f"{'NEW PROCESSING RUN':^80}\n")
-            existing_log.write('=' * 80 + '\n\n')
+    try:
+        if os.path.isfile(log_path) and os.path.getsize(log_path) > 0:
+            with open(log_path, 'a', encoding='utf-8') as existing_log:
+                existing_log.write('\n\n')
+                existing_log.write('=' * 80 + '\n')
+                existing_log.write(f"{'NEW PROCESSING RUN':^80}\n")
+                existing_log.write('=' * 80 + '\n\n')
 
-    # Create file handler for this specific file (append mode preserves prior runs)
-    file_handler = logging.FileHandler(log_path, mode='a', encoding='utf-8')
+        # Create file handler for this specific file (append mode preserves prior runs)
+        file_handler = logging.FileHandler(log_path, mode='a', encoding='utf-8')
+    except OSError as e:
+        logger.warning(
+            f"Could not open the per-file log {log_path}: {e}. "
+            f"Continuing without it; this file's output is still in the main AV Spex log.\n"
+        )
+        return None
     
     # Use a clean format for per-file logs
     log_format = '%(asctime)s - %(levelname)s: %(message)s'

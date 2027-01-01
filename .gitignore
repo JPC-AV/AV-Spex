@@ -214,3 +214,9 @@ pyrightconfig.json
 
 # VSCode
 .vscode
+
+### Claude Code ###
+# CLAUDE.md and .claude/skills/ are tracked; these stay local
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md

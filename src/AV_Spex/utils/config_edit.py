@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Callable, List, Dict, Union, Optional
 
 import json
@@ -8,7 +8,7 @@ from AV_Spex.utils.log_setup import logger
 from AV_Spex.utils.config_setup import (
     ChecksConfig, SpexConfig, FilenameProfile, FilenameValues,
     FilenameSection, FilenameConfig, SignalflowConfig, SignalflowProfile,
-    ChecksProfile, ChecksProfilesConfig,
+    ChecksProfile, ChecksProfilesConfig, QCTParseToolConfig,
     ExiftoolConfig, ExiftoolProfile, MediainfoConfig, MediainfoProfile,
     FfprobeConfig, FfprobeProfile, is_mkv_extension, is_protected_profile,
     MKV_ONLY_FIXITY_FIELDS, MKV_ONLY_TOOLS
@@ -672,6 +672,14 @@ def apply_profile(selected_profile):
 # below the generic CRUD implementation they all share.
 
 
+# Every on/off field of qct_parse, read from the dataclass so a new detection flag
+# is settable with --on/--off without being listed here. Non-bool fields
+# (evaluateBarsReference) are left out: --on/--off can only write True/False.
+_QCT_PARSE_TOGGLES = tuple(
+    f.name for f in fields(QCTParseToolConfig) if f.type in (bool, 'bool')
+)
+
+
 def update_tool_setting(tool_names: List[str], value: bool):
     """
     Update specific tool settings using config_mgr.update_config
@@ -698,21 +706,21 @@ def update_tool_setting(tool_names: List[str], value: bool):
                 if field not in ('run_mediaconch',):
                     logger.warning(f"Invalid field '{field}' for mediaconch. To turn mediaconch on/off use 'mediaconch.run_mediaconch'.")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             # QCTools only has run_tool
             elif tool_name == 'qctools':
                 if field not in ('run_tool',):
                     logger.warning(f"Invalid field '{field}' for qctools. Must be 'run_tool'")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             # QCT Parse uses booleans for all fields
             elif tool_name == 'qct_parse':
-                if field not in ('run_tool', 'barsDetection', 'evaluateBars', 'thumbExport', 'audio_analysis', 'detect_clamped_levels'):
+                if field not in _QCT_PARSE_TOGGLES:
                     logger.warning(f"Invalid field '{field}' for qct_parse")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
 
             # CLAMS detection: top-level run_tool runs both bars and tone
             # detectors. Numeric tuning is JSON-only (nested under bars/tone).
@@ -723,14 +731,14 @@ def update_tool_setting(tool_names: List[str], value: bool):
                         f"is settable from the CLI; tune bars/tone parameters in the JSON config."
                     )
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
 
             # Standard tools with check_tool/run_tool fields
             else:
                 if field not in ('check_tool', 'run_tool'):
                     logger.warning(f"Invalid field '{field}' for {tool_name}. Must be 'check_tool' or 'run_tool'")
                     continue
-                updates['tools'][tool_name] = {field: value}
+                updates['tools'].setdefault(tool_name, {})[field] = value
                 
             logger.debug(f"{tool_name}.{field} will be set to {value}")
             

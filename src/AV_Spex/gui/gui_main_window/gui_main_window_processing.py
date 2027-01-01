@@ -1,4 +1,9 @@
-from PyQt6.QtWidgets import QApplication, QMessageBox
+import os
+import shutil
+
+from PyQt6.QtCore import QUrl
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from AV_Spex.gui.gui_processing_window import ProcessingWindow
 
 from AV_Spex.utils.log_setup import logger
@@ -156,6 +161,13 @@ class MainWindowProcessing:
             self.main_window.processing_window.progress_bar.setMaximum(total)
             self.main_window.processing_window.progress_bar.setValue(current)
 
+    def _batch_failure_summary(self):
+        """The worker's failure summary, or None if every file completed."""
+        worker = self.main_window.worker
+        if worker is None or worker.dry_run:
+            return None
+        return worker.processor.failure_summary()
+
     def on_worker_finished(self):
         """Handle worker thread completion."""
         # Check if this was a cancellation
@@ -169,7 +181,13 @@ class MainWindowProcessing:
         # Update UI to indicate processing is complete
         if hasattr(self.main_window, 'processing_window') and self.main_window.processing_window:
             if not was_cancelled and not was_dry_run:
-                    self.main_window.processing_window.update_status("Processing completed successfully!")
+                    failure_summary = self._batch_failure_summary()
+                    if failure_summary:
+                        self.main_window.processing_window.update_status(
+                            f"Processing finished with errors: {failure_summary}"
+                        )
+                    else:
+                        self.main_window.processing_window.update_status("Processing completed successfully!")
                     self.main_window.processing_window.progress_bar.setMaximum(100)
                     self.main_window.processing_window.progress_bar.setValue(100)
                     # To prevent "0%" showing when jobs are done.
@@ -314,10 +332,83 @@ class MainWindowProcessing:
         """Handle processing time message from worker"""
         # Only show processing time if the worker wasn't cancelled
         if not hasattr(self.main_window.worker, 'user_cancelled') or not self.main_window.worker.user_cancelled:
+            # Read before the dialog opens: on_worker_finished clears the worker
+            processor = self.main_window.worker.processor
+            failure_summary = self._batch_failure_summary()
+            report_path = processor.batch_report_path
+
             if self.main_window.processing_window:
                 self.main_window.processing_window.update_status(f"Total processing time: {processing_time}")
-                
-            QMessageBox.information(self.main_window, "Complete", f"Processing completed in {processing_time}!")
+
+            if failure_summary:
+                failed = processor.failed_directories
+                # Keep the dialog on screen for a large batch; the report has them all
+                lines = [f"{o.name}: {o.reason}" for o in failed[:10]]
+                if len(failed) > 10:
+                    lines.append(f"...and {len(failed) - 10} more")
+                icon, title = QMessageBox.Icon.Warning, "Finished with errors"
+                text = f"Processing finished in {processing_time}: {failure_summary}."
+            else:
+                lines = []
+                icon, title = QMessageBox.Icon.Information, "Complete"
+                text = f"Processing completed in {processing_time}!"
+
+            with_errors = len(processor.completed_with_errors)
+            if with_errors:
+                lines.append(
+                    f"{with_errors} completed file{'' if with_errors == 1 else 's'} "
+                    "logged errors along the way."
+                )
+            text = "\n\n".join([text] + lines)
+
+            self._show_completion_dialog(icon, title, text, report_path)
+
+    def _show_completion_dialog(self, icon, title, text, report_path=None):
+        """Show the end-of-run message, with batch report buttons if there is one."""
+        box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self.main_window)
+        if not report_path:
+            box.exec()
+            return
+
+        box.setInformativeText("A batch report is available.")
+        open_button = box.addButton("Open Report", QMessageBox.ButtonRole.ActionRole)
+        save_button = box.addButton("Save Report As...", QMessageBox.ButtonRole.ActionRole)
+        ok_button = box.button(QMessageBox.StandardButton.Ok)
+        box.setDefaultButton(ok_button)
+        box.setEscapeButton(ok_button)
+
+        # Any button closes a QMessageBox. Bring it back after Open or Save so
+        # doing one does not take away the other.
+        while True:
+            box.exec()
+            if box.clickedButton() is open_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(report_path))
+            elif box.clickedButton() is save_button:
+                self._save_batch_report_as(report_path)
+            else:
+                return
+
+    def _save_batch_report_as(self, report_path):
+        """Copy the batch report to a location the user picks."""
+        default_path = os.path.join(os.path.expanduser("~"), os.path.basename(report_path))
+        file_path, _ = QFileDialog.getSaveFileName(
+            self.main_window, "Save Batch Report", default_path, "HTML Files (*.html)"
+        )
+        if not file_path:
+            return  # user cancelled
+
+        try:
+            shutil.copyfile(report_path, file_path)
+        except shutil.SameFileError:
+            pass  # they picked the original, which is already saved there
+        except OSError as e:
+            logger.error(f"Could not save the batch report to {file_path}: {e}\n")
+            QMessageBox.warning(
+                self.main_window, "Report Not Saved",
+                f"Could not save the batch report to {file_path}:\n\n{e}"
+            )
+            return
+        logger.info(f"Batch report saved to {file_path}\n")
 
     def on_error(self, error_message):
         """Handle errors"""

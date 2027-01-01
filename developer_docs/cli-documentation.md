@@ -413,7 +413,7 @@ The frame analysis sub-system is configured via `checks_config.outputs.frame_ana
 | `--enable-border-detection {on,off}` | `enable_border_detection` | Toggle border detection step |
 | `--enable-brng-analysis {on,off}` | `enable_brng_analysis` | Toggle BRNG out-of-range analysis |
 | `--enable-signalstats {on,off}` | `enable_signalstats` | Toggle FFmpeg signalstats step |
-| `--enable-dropped-sample-detection {on,off}` | `enable_dropped_sample_detection` | Toggle dropped-sample detection (audio spectrogram + audio/video duration delta) |
+| `--enable-dropped-sample-detection {on,off}` | `enable_dropped_sample_detection` | Toggle dropped-sample detection (audio splice + digital-silence gap scan; spectrogram rendered for the report) |
 | `--enable-duplicate-frame-detection {on,off}` | `enable_duplicate_frame_detection` | Toggle duplicate-frame detection |
 | `--frame-borders {simple,sophisticated}` | `border_detection_mode` | Border detection algorithm |
 | `--frame-border-pixels N` | `simple_border_pixels` | Crop width (px) for simple mode |
@@ -694,7 +694,11 @@ If cancellation occurs at any point, the method returns early with `False`.
 * The `video_id` (typically the filename without extension) is used for log banners, file naming, and output report generation.
 * Returns `False` if the directory is invalid or cannot be prepared (e.g., missing expected video file).
 
-   **Per-file logging**: Immediately after `initialize_directory()` returns, `process_single_directory()` calls `start_file_log(destination_directory, video_id)` to attach a `FileHandler` that captures all subsequent log records for this file into `{destination_directory}/YYYY-MM-DD_HH-MM-SS_{video_id}_log.log`. The remainder of the per-directory work runs inside a `try/finally`, with `stop_file_log()` in the `finally` block — so the per-file log handler is always detached, even on cancellation or unhandled exception.
+   **Per-file logging**: Immediately after `initialize_directory()` returns, `process_single_directory()` calls `start_file_log(destination_directory, video_id)` to attach a `FileHandler` that captures all subsequent log records for this file into `{destination_directory}/{video_id}_avspex_processing.log`. If that file cannot be opened (locked, or a network share is unreachable), a warning is logged and processing continues without it. The remainder of the per-directory work runs inside a `try/finally`, with `stop_file_log()` in the `finally` block — so the per-file log handler is always detached, even on cancellation or unhandled exception.
+
+   **Failures do not end the batch**: `process_directories()` catches any exception from a directory, records it (along with directories that could not be initialized) as a failed `DirectoryOutcome`, and moves on to the next. The batch ends with a list of what failed and why, in the log and in the GUI's completion dialog. On the CLI, `av-spex` exits with status 1 if any directory failed.
+
+   **Batch report**: for a run of two or more directories, or a single one that failed, `utils/batch_report.py` writes `YYYY-MM-DD_HH-MM-SS_AVSpex_batch_report.html` to the application log directory. It lists every directory's status and time, plus everything logged at ERROR or CRITICAL while it ran, including in files that completed. Cancelled runs get one too, showing what never started. Its **Save a copy** button saves the page elsewhere (a save dialog in Chrome, a normal download in other browsers), and the GUI's completion dialog has **Open Report** and **Save Report As...** buttons. Because the report collects by log level, use `logger.error`/`logger.critical` only for messages that belong in a list of problems.
 
 2. **Processing Manager Setup**
 
@@ -1127,7 +1131,7 @@ flowchart TD
 | ----------------------- | --------------------------------------------------------- | -------------------------------- |
 | Metadata Differences    | `checks_config.outputs.report`                            | `*_metadata_difference.csv`      |
 | QCTools XML/Thumbnails  | `checks_config.tools.qctools` / `qct_parse`               | `.qctools.xml.gz`, `.jpg`, etc.  |
-| CLAMS Bars + Tone       | `checks_config.tools.clams_detection.run_tool`            | `*_clams_bars.json`, `*_clams_tone.json` |
+| CLAMS Bars + Tone       | `checks_config.tools.clams_detection.run_tool`            | `clams_bars_colorbars_durations.csv`, `*_clams_bars_ssim_scores.csv`, `clams_tone_detection_durations.csv` |
 | Frame Analysis Reports  | `checks_config.outputs.frame_analysis.*` sub-step toggles | `*_brng_report.html`, thumbnails, etc. |
 | Access Copy             | `checks_config.outputs.access_file`                       | `*_access.mp4`                   |
 | Final HTML Report       | `checks_config.outputs.report`                            | `*_avspex_report.html`           |

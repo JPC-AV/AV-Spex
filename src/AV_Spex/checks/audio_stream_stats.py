@@ -45,7 +45,25 @@ SKIP_PREFIXES = (
 # collapse the stream to a stereo downmix. Do NOT insert asetnsamples — it
 # reframes the stream and drops per-channel astats metadata. ebur128's 100ms
 # cadence drives the audio frame rate (~10 fps).
-AUDIO_FILTER = "astats=metadata=1:reset=1,aphasemeter=video=0,ebur128=metadata=1"
+#
+# The aformat in front converts to float samples, which is what qcli's report
+# gives astats. On integer samples (24-bit FLAC decodes to s32) astats reports
+# Crest_factor about 2^31 too large (~4e9 instead of ~1.8) and the raw-scale
+# levels (Min/Max_level, *_difference) in sample units; the dB levels, zero
+# crossings and entropy are unaffected. The LTC fingerprint's crest band
+# (qct_parse _TC_ASTATS_CREST_FACTOR_MIN/MAX) then rejected every frame, so
+# audible timecode was never confirmed on a multi-stream integer-audio input.
+# aformat changes only the sample format, not the channels, so astats still
+# sees every merged channel.
+AUDIO_FILTER = ("aformat=sample_fmts=dbl,"
+                "astats=metadata=1:reset=1,aphasemeter=video=0,ebur128=metadata=1")
+
+# Bump SIDECAR_VERSION whenever a change makes sidecars written earlier wrong.
+# run_qctparse() reuses an existing sidecar only when it carries the current
+# marker, so a stale one is regenerated rather than silently re-read.
+#   v2: float samples before astats (v1, unmarked: integer input, bad crest).
+SIDECAR_VERSION = 2
+_VERSION_MARKER = f"<!-- avspex-audio-stats v{SIDECAR_VERSION} -->"
 
 # astats reports a dB level of "-inf" for a frame of true digital silence
 # (all-zero samples). Per-frame (~0.1s) astats hits this on any silent span,
@@ -70,6 +88,18 @@ _CANCEL_POLL_LINES = 500
 def audio_stats_path(output_dir, video_id):
     """Return the sidecar path for video_id inside output_dir."""
     return os.path.join(output_dir, f"{video_id}{AUDIO_STATS_SUFFIX}")
+
+
+def sidecar_is_current(path):
+    """True when the sidecar at path was written by the current generator
+    (carries the SIDECAR_VERSION marker), so it can be reused as is. False for
+    an older sidecar, or one that is missing or unreadable."""
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            head = f.read(512)
+    except (OSError, EOFError, UnicodeDecodeError):
+        return False
+    return _VERSION_MARKER in head
 
 
 def _escape_movie_path(path):
@@ -171,6 +201,7 @@ def generate_audio_stats_sidecar(video_path, output_dir, video_id, check_cancell
         line_count = 0
         with gzip.open(tmp_path, 'wt', encoding='utf-8') as g:
             g.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            g.write(_VERSION_MARKER + '\n')
             g.write('<ffprobe>\n<frames>\n')
             for line in proc.stdout:
                 line_count += 1
