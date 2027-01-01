@@ -20,6 +20,7 @@
 | Analysis subsystem internals (frame analysis, qct-parse, CLAMS) | `developer_docs/processing-internals.md` |
 | How frame analysis picks the time ranges it samples | `developer_docs/analysis-period-selection.md` |
 | Step-by-step period selection / border detection / signalstats / BRNG, every threshold in order | `docs/frame_analysis_process.md` |
+| Shelved work (speech segmentation, scene detection): what was built, what blocked it, what to fix first | `developer_docs/shelved-clams-work.md` |
 | Full source tree | `developer_docs/project_tree.txt` |
 | Developer batch runs, results corpus, review sheets, offline replays (not shipped; one entry point, `dev_tools/avspex-dev`; paths and reviewer name in `dev_tools/settings.py`, never hardcoded) | `dev_tools/README.md` |
 
