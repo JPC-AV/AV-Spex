@@ -183,6 +183,37 @@ def test_clams_span_just_inside_the_head_window_counts():
     assert end == 200.0
 
 
+@pytest.mark.parametrize("clams_ran, verdict", [(True, True), (True, None), (False, None)])
+def test_late_qctparse_claim_is_not_head_bars_but_is_still_excluded(clams_ran, verdict):
+    """qct-parse calls the first bars it finds "head" however late they are.
+    Using their end time would trim the program before them."""
+    end, demoted, regions, _ = consensus(
+        qct_start=160.0, qct_end=170.0, qct_regions=[("head", 160.0, 170.0)],
+        clams_ran=clams_ran, verdict=verdict)
+    assert end is None
+    assert demoted is False
+    assert regions == [(160.0, 170.0)]
+
+
+def test_late_qctparse_claim_does_not_extend_clams_head_bars():
+    """Even confirmed as bars, a later span is not a longer head."""
+    end, _, regions, _ = consensus(
+        qct_start=160.0, qct_end=170.0, qct_regions=[("head", 160.0, 170.0)],
+        clams_start=1.0, clams_end=12.0, clams_regions=[(1.0, 12.0, "bars")],
+        verdict=True)
+    assert end == 12.0
+    assert regions == [(1.0, 12.0), (160.0, 170.0)]
+
+
+@pytest.mark.parametrize("start, expected", [
+    (HEAD_BARS_START_THRESHOLD - 0.1, 60.0),
+    (HEAD_BARS_START_THRESHOLD, None),
+])
+def test_qctparse_head_window_boundary(start, expected):
+    end, _, _, _ = consensus(qct_start=start, qct_end=60.0, clams_ran=False)
+    assert end == expected
+
+
 def test_late_clams_span_does_not_arbitrate_a_qctparse_claim():
     """A mid-file CLAMS span is irrelevant to the head claim."""
     end, demoted, _, calls = consensus(

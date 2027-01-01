@@ -1131,7 +1131,7 @@ flowchart TD
 | ----------------------- | --------------------------------------------------------- | -------------------------------- |
 | Metadata Differences    | `checks_config.outputs.report`                            | `*_metadata_difference.csv`      |
 | QCTools XML/Thumbnails  | `checks_config.tools.qctools` / `qct_parse`               | `.qctools.xml.gz`, `.jpg`, etc.  |
-| CLAMS Bars + Tone       | `checks_config.tools.clams_detection.run_tool`            | `*_clams_bars.json`, `*_clams_tone.json` |
+| CLAMS Bars + Tone       | `checks_config.tools.clams_detection.run_tool`            | `clams_bars_colorbars_durations.csv`, `*_clams_bars_ssim_scores.csv`, `clams_tone_detection_durations.csv` |
 | Frame Analysis Reports  | `checks_config.outputs.frame_analysis.*` sub-step toggles | `*_brng_report.html`, thumbnails, etc. |
 | Access Copy             | `checks_config.outputs.access_file`                       | `*_access.mp4`                   |
 | Final HTML Report       | `checks_config.outputs.report`                            | `*_avspex_report.html`           |
