@@ -782,6 +782,18 @@ def merge_head_bars_consensus(
     if clams_head_start is not None and clams_head_start < HEAD_BARS_START_THRESHOLD:
         clams_head_end = clams_head_end_raw
 
+    # The same goes for qct-parse, which labels the first bars it finds "head"
+    # however late they start. A late span must not set the head end time: that
+    # would trim the program before it from the access file. It stays in
+    # qctparse_all_regions, so it is still excluded from analysis below.
+    if (qctparse_head_end is not None and qctparse_head_start is not None
+            and qctparse_head_start >= HEAD_BARS_START_THRESHOLD):
+        logger.info(
+            f"qct-parse bars at {qctparse_head_start:.1f}s-{qctparse_head_end:.1f}s start too late "
+            f"to be head bars - not using them for the head-bars end time"
+        )
+        qctparse_head_start = qctparse_head_end = None
+
     merged_end = None
     if qctparse_head_end is not None and clams_head_end is not None:
         if abs(qctparse_head_end - clams_head_end) <= HEAD_END_AGREEMENT_SLACK:
@@ -827,11 +839,11 @@ def merge_head_bars_consensus(
         merged_end = clams_head_end
 
     # Every detected bars span, for downstream exclusion (BRNG, signalstats,
-    # duplicate-frame detection). A demoted head claim is dropped - the
-    # consensus decided it isn't bars. Extra coverage is safe here: wrongly
-    # skipping a second of content costs little, while analysing bars as
-    # content skews the results. Chroma-phase detection and access-file
-    # trimming intentionally keep using only the head end time.
+    # duplicate-frame and chroma-phase detection). A demoted head claim is
+    # dropped - the consensus decided it isn't bars. Extra coverage is safe
+    # here: wrongly skipping a second of content costs little, while analysing
+    # bars as content skews the results. Access-file trimming intentionally
+    # keeps using only the head end time.
     #
     # qct-parse's luma thresholds also fire on short stretches of saturated
     # graphics anywhere in the program, and can drag a real span's end across

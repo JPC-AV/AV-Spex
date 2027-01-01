@@ -270,7 +270,7 @@ Detects SMPTE color bars in the video content (via qct-parse) by scanning the QC
 - The access file can be trimmed to start after the bars (**Trim Color Bars** output option)
 - Chroma phase and duplicate frame detection exclude the bars region
 
-When CLAMS Bars + Tone Detection is also enabled, the head-bars end time used for the BRNG skip and the access-file trim is merged from both detectors — the later end time wins (see the CLAMS section below).
+When CLAMS Bars + Tone Detection is also enabled, the head-bars end time used for the BRNG skip and the access-file trim is settled by comparing both detectors (see the CLAMS section below for how disagreements are resolved).
 
 ### Evaluate Color Bars
 
@@ -327,14 +327,14 @@ Available when Detect Color Bars is on. Exports thumbnail images of frames that 
 
 **Fragment merging**: A continuous span can dip below threshold briefly and be reported as several adjacent fragments; fragments separated by less than the configured merge gap (1 s for bars, 5 s for tone) are coalesced back into a single span.
 
-**How the results are used**: CLAMS runs before qct-parse, and all detected bars and tone regions are passed to qct-parse, which runs additional windowed bars scans over them beyond the head of the tape. The head color-bars end time that drives the BRNG-skip window and the access-file trim is then decided by a consensus between the two detectors. A bars span counts as *head* bars only if it starts within the first 30 seconds of the file, and only primary-pass CLAMS detections take part — mid-file bars are report-only. From there:
+**How the results are used**: CLAMS runs before qct-parse, and all detected bars and tone regions are passed to qct-parse, which runs additional windowed bars scans over them beyond the head of the tape. The head color-bars end time that drives the BRNG-skip window and the access-file trim is then decided by a consensus between the two detectors. A bars span from either detector counts as *head* bars only if it starts within the first 30 seconds of the file; bars that start later never set the head end time, so they never cause a trim. If the main CLAMS pass finds no bars starting in that window, its scores for the first two minutes are re-checked at a lower threshold, so that worn or degraded head bars can still count. From there:
 
 - **Both detectors found head bars and agree** (their end times are within 3 seconds of each other) — the later end time wins.
 - **Both found head bars but disagree** — the disputed span between the two end times is re-checked with CLAMS's SSIM comparison. If that span isn't bars, the earlier end time wins; otherwise the later one does. This arbitration exists because qct-parse works from luma statistics, which can't distinguish color bars from a bright, saturated slate.
 - **Only qct-parse found head bars** — if CLAMS ran and its SSIM scan of that same region says the region is not bars, the claim is *demoted*: no head-bars end time is set at all, so nothing is trimmed from the access file and no analysis window is skipped. A false trim removes real program content, so an uncorroborated claim is discarded rather than trusted.
 - **Only CLAMS found head bars** — its end time is used.
 
-Separately from that single end time, the full set of bars spans found by *either* detector is excluded from BRNG, signalstats, and duplicate-frame analysis, and from the qct-parse color bars evaluation. Over-excluding there is cheap, while analyzing bars as if they were program content skews the results. The access-file trim and chroma phase detection intentionally use only the head end time.
+Separately from that single end time, the bars spans from both detectors are excluded from BRNG, signalstats, duplicate-frame and chroma phase analysis, and from the qct-parse color bars evaluation. The exception is any part of a qct-parse span that the SSIM comparison says is not bars, which is still analyzed. Over-excluding there is cheap, while analyzing bars as if they were program content skews the results. The access-file trim intentionally uses only the head end time.
 
 Numeric tuning of the CLAMS parameters (SSIM threshold, sample ratio, minimum durations, etc.) is JSON-only — only the on/off toggle is exposed in the GUI and CLI. Edit the saved `last_used_checks_config.json` directly if you need to adjust those.
 
