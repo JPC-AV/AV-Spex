@@ -196,12 +196,12 @@ jobs:
           git remote set-url origin \
             "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/JPC-AV/homebrew-AV-Spex.git"
 
-          if git diff --quiet -- Formula/AV-Spex.rb; then
+          if git diff --quiet -- Formula/av-spex.rb; then
             echo "ℹ️ No bottle changes to commit — formula already references this bottle"
           else
-            git add Formula/AV-Spex.rb
+            git add Formula/av-spex.rb
             echo "=== Formula bottle block ==="
-            git --no-pager diff --staged -- Formula/AV-Spex.rb
+            git --no-pager diff --staged -- Formula/av-spex.rb
             echo "============================"
             git commit -m "Add ${{ matrix.arch }}_${{ matrix.version }} bottle for av-spex ${TAG}"
             git push origin HEAD:main

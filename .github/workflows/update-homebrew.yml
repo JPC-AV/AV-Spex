@@ -128,8 +128,8 @@ jobs:
 
         # Show current formula before update
         echo "=== BEFORE UPDATE ==="
-        if [ -f Formula/AV-Spex.rb ]; then
-          head -20 Formula/AV-Spex.rb
+        if [ -f Formula/av-spex.rb ]; then
+          head -20 Formula/av-spex.rb
         else
           echo "Formula file not found!"
         fi
@@ -143,7 +143,7 @@ jobs:
         # successful build and writes the block (with the freshly built
         # sha256s) back into this file. Each release rewrites the formula from
         # this heredoc, cleanly clearing any stale bottle block.
-        cat > Formula/AV-Spex.rb << 'EOF'
+        cat > Formula/av-spex.rb << 'EOF'
         class AvSpex < Formula
           include Language::Python::Virtualenv
 
@@ -292,7 +292,7 @@ jobs:
 
         # Show updated formula
         echo "=== AFTER UPDATE ==="
-        head -20 Formula/AV-Spex.rb
+        head -20 Formula/av-spex.rb
         echo "====================="
 
     - name: Commit and push changes
@@ -308,11 +308,11 @@ jobs:
 
         # Show git diff
         echo "=== GIT DIFF ==="
-        git diff Formula/AV-Spex.rb || echo "No existing formula to diff against"
+        git diff Formula/av-spex.rb || echo "No existing formula to diff against"
         echo "================"
 
         # Add the file
-        git add Formula/AV-Spex.rb
+        git add Formula/av-spex.rb
 
         # Check if there are staged changes
         if git diff --staged --quiet; then
